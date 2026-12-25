@@ -1,10 +1,8 @@
-# BugsTow — Manual Release Checklist
+# Manual release checklist
 
 Browser checks that automated tests can't fully cover. Do them in a real browser
-before announcing a release. Write PASS or FAIL in each box; nothing here counts
-as passed until a person has done it.
-
-This is a reusable manual checklist. Blank cells mean **not recorded**, not passed.
+before announcing a release. Write PASS or FAIL in each box. A blank box means
+nobody has recorded the check, not that it passed.
 
 Setup: the app installed with the one-command installer (docs/INSTALL.md) on a
 Windows PC and, if possible, a Mac or Linux computer; a fresh Team server with
@@ -36,9 +34,9 @@ browser or computer for the teammate.
 |---|---|---|---|
 | G1 | Installed app, fresh: click **Import from GitHub** (sidebar or empty inbox), paste a public repo link | Issues arrive in a new project named after the repo; each shows "#N on GitHub" | |
 | G2 | Import the same repo again | "Everything … is already here"; no duplicates | |
-| G3 | Close an issue on GitHub, import again with "Also bring in closed issues" | That issue moves to Completed | |
-| G4 | Paste a private repo | The dialog shows the key steps; "Create a key on GitHub" opens GitHub's key page with the name, 90-day expiry and Issues: Read-only filled in | |
-| G5 | Paste the key and import | Issues arrive; the key isn't shown again after closing the dialog | |
+| G3 | Close an issue on GitHub, import again with "Include closed issues as completed" | That issue moves to Completed | |
+| G4 | Paste a private repo | The dialog shows the steps; "Create a GitHub token" opens GitHub's token page with the name, 90-day expiry and Issues: Read-only filled in | |
+| G5 | Paste the token and import | Issues arrive; the token isn't shown again after closing the dialog | |
 | G6 | Same in Team, sidebar **Import from GitHub** | Same results | |
 
 ## Local
@@ -46,17 +44,17 @@ browser or computer for the teammate.
 | # | Check | Expected | PASS/FAIL |
 |---|---|---|---|
 | P1 | First open of the installed app (or `node serve-personal.mjs`) | "Just you, or with other people?" with exactly two choices, Local and Team; nothing else loads until you choose | |
-| P2 | Choose **Local**, capture an issue with title + description | Appears in the inbox; sidebar says "Local, in this browser" | |
+| P2 | Choose **Local**, capture an issue with title + description | Appears in the inbox; sidebar says "Just you, saved in this browser" | |
 | P3 | Copy an image, focus the capture dialog, press Ctrl/⌘+V | Screenshot preview appears; saved with the issue | |
-| P4 | Settings → Data & backups → Download backup with *Encrypt* ticked and a passphrase | A `.json` file downloads | |
-| P5 | Clear data (Settings → danger zone) then Import that file with the passphrase | All issues and screenshots return. Wrong passphrase is refused with a message | |
+| P4 | Settings → Data & backups → Download backup with *Encrypt backup with passphrase* ticked | A `.json` file downloads | |
+| P5 | **Delete browser data**, then **Restore backup** with that file and its passphrase | All issues and screenshots return. Wrong passphrase is refused with a message | |
 | P6 | Browser menu → Install app | App opens in its own window | |
 | P7 | Turn off Wi-Fi/unplug network, close and reopen the installed app | App opens; issues and screenshots still there; new capture works | |
 | P8 | Browser devtools → Network while using P2–P5 | Only the site's own files; no `/api/…`, no other hosts | |
 | P9 | Sidebar bottom: **Local / Team** switch; click Team, then Local | Each click switches; the current mode is highlighted; same switch in both. Collapsed sidebar: one icon button | |
 | P9b | Settings | Two tabs (General, Data & backups); no cloud or sync options anywhere; "You're using Local" with **Switch to Team** | |
 | P10 | A browser that had 2.5 cloud sync connected: open 2.6 | Its issues are all still there; devtools → Application → IndexedDB has no `bugstow_sync` database | |
-| P11 | New issue and Edit issue: use **Fix writing**, **Voice**, and a custom badge | Writing corrections keep the meaning; voice appends words using on-device recognition or clearly says it is unavailable; the custom badge is saved and shown | |
+| P11 | New issue and Edit issue: use **Fix spelling & grammar**, **Voice**, and a custom badge | Misspellings are corrected and code, links and names are left alone; voice appends words using on-device recognition or clearly says it is unavailable; the custom badge is saved and shown | |
 | P12 | Save an issue with a screenshot, then **Copy with prompt** and paste into a rich editor | Prompt text and screenshot arrive together; a browser that cannot write rich clipboard content still copies the prompt text | |
 | P13 | Local → Projects → open the last project's **⋯** menu, then **Copy to Team** | The full menu stays visible; Team opens a confirmation for only that project; its issues and screenshots copy over; Local stays unchanged | |
 
@@ -80,16 +78,16 @@ browser or computer for the teammate.
 | T13 | Admin: user menu → **Backups** → Back up now | Success message; count increases; second-drive status shown (or "Not set up"); no cloud row | |
 | T19 | Installed app, Local has issues (one completed, one imported from GitHub): Settings → **Switch to Team**, create the first workspace | Empty workspace offers **Copy N Local issues**; after copying, counts match, the completed one is in Completed, the GitHub link is kept. Copying again doesn't duplicate the GitHub issue | |
 | T20 | Team account menu → **Switch to Local** | Local issues shown; Team data untouched when switching back | |
-| T14 | Open the same issue in both browsers; change the title in one, then the description in the other without reloading | "This issue was changed by another teammate. Reload it before saving." Reload issue shows the other change | |
+| T14 | Open the same issue in both browsers; change the title in one, then the description in the other without reloading | "This issue changed on another computer." **Reload issue** shows the other change | |
 | T15 | Open the server over `http://<IP>:8080` with TLS off | Amber "Not encrypted" warning on sign-in and "Not encrypted" chip in the header | |
 | T16 | Over HTTPS before trusting the certificate | Browser warning (expected). Download `/api/tls/certificate`, compare fingerprint with the server log | |
 | T17 | Trust the certificate, restart the browser, reload | No warning; padlock shown | |
-| T18 | Phone-width window (≈375 px) on sign-in, workspace, Members, Backups | Readable, no sideways scrolling, buttons reachable | |
-| T21 | Create and edit an issue using **Fix writing**, **Voice**, and a custom badge; reload in the teammate's browser | The cleaned text and custom badge persist for both people; voice stays on device or reports that the browser does not support it | |
-| T22 | Open a Team issue with a screenshot, choose **Copy for AI**, and paste into a rich editor | Prompt text and screenshot arrive together when the destination supports rich paste | |
+| T18 | Phone-width window (≈375 px) on sign-in, workspace, People & invitations, Backups | Readable, no sideways scrolling, buttons reachable | |
+| T21 | Create and edit an issue using **Fix spelling & grammar**, **Voice**, and a custom badge; reload in the teammate's browser | The cleaned text and custom badge persist for both people; voice stays on device or reports that the browser does not support it | |
+| T22 | Open a Team issue with a screenshot, choose **Copy with prompt**, and paste into a rich editor | Prompt text and screenshot arrive together when the destination supports rich paste | |
 | T23 | On the invited computer run `bugstow connect <shared HTTPS address>`, close BugsTow, then use the normal shortcut | The shared Team workspace opens without reusing the invite link; `bugstow disconnect` restores the local destination | |
 
-## 2.9 issue workflow and portability
+## Statuses, Trash, comments and exports
 
 | # | Check | Expected | PASS/FAIL |
 |---|---|---|---|
@@ -97,7 +95,7 @@ browser or computer for the teammate.
 | N2 | Move an issue to Trash, use Undo, then Trash → Restore; finally permanently delete a separate test issue | Undo and Restore preserve screenshots; permanent delete asks for confirmation | |
 | N3 | In Team, add a comment and change status, priority, and assignment; open the issue link as a teammate | Timeline shows author and changes; exact link opens after refresh; a non-member sees no issue data | |
 | N4 | Select several filtered issues in Local and Team, change status or priority, then move a test batch to Trash | All selected issues update; others stay unchanged; Trash action asks for confirmation | |
-| N5 | Choose Board view and move a card by drag and by its status menu | Status and column update, persist after reload; list view remains available | |
+| N5 | Choose **Board** and move a card by drag and by its status menu | Status and column update, persist after reload; list view remains available | |
 | N6 | Save a custom prompt template; create a similar issue; add a GitHub pull-request link | Template persists in this browser; similar issue is suggested without blocking creation; fix link persists | |
 | N7 | Download CSV and Markdown in Local and Team | Issue text and links appear; screenshots are omitted; backup still preserves screenshots | |
 | N8 | Load the optional Capture extension, approve one BugsTow origin, capture a page with selected text and screenshot | Preview shows what will be handed off; BugsTow opens a populated draft; nothing is saved until Create issue | |

@@ -1,4 +1,4 @@
-# BugsTow — Offline Release Guide
+# BugsTow offline release guide
 
 How to build BugsTow once on a computer with internet, carry it to computers
 without internet, and run Local and Team on a private network.
@@ -8,9 +8,8 @@ without internet, and run Local and Team on a private network.
 - **Team** is a server your team runs on one of its own computers
   (Node + SQLite in Docker). Teammates connect to it over your network.
 
-BugsTow has no cloud features. After installation both
-modes can run with no internet at all. The only feature that needs the
-internet, GitHub import, is switched off in offline mode (the default).
+After installation both modes run without internet. The only feature that needs it, GitHub
+import and export, is switched off in offline mode (the default).
 
 ---
 
@@ -25,7 +24,7 @@ npm ci
 node scripts/build-offline-bundle.mjs
 ```
 
-Or download `bugstow-offline-<version>.zip` from the GitHub release instead.
+GitHub releases don't include the offline bundle, so build it yourself. The result:
 
 ```
 offline-bundle/
@@ -114,8 +113,8 @@ both.
 
 1. Open the app and choose **Local**.
 2. In the browser menu choose **Install app** to keep BugsTow available offline.
-3. Export a backup from **Settings → Export Backup** regularly. Tick
-   *Encrypt backup* to protect the file with a passphrase (AES-256-GCM).
+3. Download a backup from **Settings → Data & backups** regularly. Keep
+   *Encrypt backup with passphrase* ticked to protect the file with a passphrase (AES-256-GCM).
 
 Browser storage itself is **not encrypted on disk**, and it disappears if the
 browser's site data is cleared. Keep exported backups.
@@ -139,10 +138,10 @@ docker exec bugstow npm run -s setup-token
 ```
 
 1. Open the server address in a browser and choose **Team**.
-2. Enter the setup token, your name, email and a password → **Create administrator**.
+2. Enter the setup token, your name, a username and a password → **Create administrator**.
 3. The token stops working immediately. From now on only invited people can
    register (unless you set `BUGSTOW_OPEN_SIGNUP=true`).
-4. Create a team, then invite teammates from **People & invitations → Create
+4. Create a workspace, then invite teammates from **People & invitations → Create
    invite link**. Each link lets one person register (username and password),
    once, within 7 days.
 
@@ -313,12 +312,12 @@ it with `docker volume ls`.)
 
 ### Forgotten passwords (no email needed)
 
-- **A teammate forgot theirs:** the server administrator opens **Members** →
-  key icon → **Reset password** and hands over the one-time temporary password.
+- **A teammate forgot theirs:** the server administrator opens **People &
+  invitations** → key icon → **Reset password** and hands over the one-time temporary password.
   The teammate is signed out everywhere and must choose a new password before
   seeing any data.
 - **The administrator forgot theirs:** on the server computer,
-  `docker exec -it bugstow npm run reset-password -- admin@example.com`
+  `docker exec -it bugstow npm run reset-password -- <username>`
 - **Change your own:** user menu → **Change password** (signs out your other devices).
 
 ---
@@ -326,7 +325,7 @@ it with `docker volume ls`.)
 ## 9. Upgrades (offline, data kept)
 
 1. Back up (§8) and copy the backup off the computer.
-2. Build or download the new bundle, copy it over, check `SHA256SUMS.txt`.
+2. Build the new bundle, copy it over, check `SHA256SUMS.txt`.
 3. On the server computer:
    ```bash
    docker load -i bugstow-image.tar
@@ -347,7 +346,7 @@ load. BugsTow never checks online for updates.
 | Data | Location |
 |---|---|
 | Local projects, issues, screenshots, settings | The browser's IndexedDB for that site. Not encrypted on disk. |
-| Team teams, members, projects, issues | `/data/bugstow.sqlite` in the `bugstow-data` Docker volume. Not encrypted on disk; readable by whoever controls the server. |
+| Team workspaces, members, projects, issues | `/data/bugstow.sqlite` in the `bugstow-data` Docker volume. Not encrypted on disk; readable by whoever controls the server. |
 | Team accounts and sessions | Same file (better-auth tables `user`, `session`, `account`). Passwords are stored as salted hashes. |
 | Team screenshots | `/data/screenshots/`, sent only to signed-in members of the owning team |
 | HTTPS certificate + private key | `/data/certs/` |
@@ -359,7 +358,7 @@ server: anyone with access to them can read the team's data.
 
 ---
 
-## 11. Network connections (audited)
+## 11. Network connections
 
 A search of all shipped code (frontend, server, scripts) for `fetch`,
 `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, external URLs,
@@ -382,19 +381,18 @@ open in the browser like any link. They are not requests the app makes.
 Browsers enforce part of this too. The Team server sends a
 Content-Security-Policy with `connect-src 'self'`: pages it serves cannot
 connect anywhere else. The installed desktop app allows
-`'self' https://api.github.com` for Local's GitHub import, and only `'self'`
+`'self' https://api.github.com` for Local's GitHub import and export, and only `'self'`
 with `BUGSTOW_OFFLINE=true`.
 On both, scripts are limited to the app's own files plus one fixed inline
 theme script (by hash).
 
-There is no public BugsTow website any more: the app is installed and served
-from the user's own computer, so no web host sees requests for it.
+The app is served from the user's own computer, so no web host sees requests for it.
 
 ---
 
 ## 12. Known limitations
 
-- **GitHub import needs the internet** and is off in offline mode.
+- **GitHub import and export need the internet** and are off in offline mode.
 - **Building the bundle needs the internet once** (Docker base image, npm
   packages). Installing and running afterwards does not.
 - **Self-signed HTTPS** shows a warning until each device trusts the certificate
@@ -464,7 +462,7 @@ Write PASS or FAIL in each box. Stop at the first FAIL and note what you saw.
 | # | Do this | Expected | PASS/FAIL |
 |---|---|---|---|
 | 8 | On A open `https://<A's IP>:8080`. Accept the warning **only this once** | BugsTow welcome page | |
-| 9 | Choose **Team**. Fill name/email/password but a **wrong** setup token → Create administrator | Refused: "setup token is missing or wrong" | |
+| 9 | Choose **Team**. Fill in name, username and password but a **wrong** setup token → Create administrator | Refused: "setup token is missing or wrong" | |
 | 10 | Enter the **correct** token → Create administrator | You are signed in | |
 | 11 | Sign out. Without an invite link there is no way to create an account | Only "Sign in" is offered | |
 
@@ -487,11 +485,11 @@ Write PASS or FAIL in each box. Stop at the first FAIL and note what you saw.
 | 19 | On A create an issue in "Website" and paste a screenshot | Issue shows the screenshot | |
 | 20 | On B reload | B sees the issue and can open the screenshot | |
 | 21 | On A assign the issue to B | B sees itself as assignee after reload | |
-| 22 | On B change the description and click outside the box | Saved; A sees it after reload | |
-| 23 | **Conflict:** open the issue on A and B. On B change the title and click away. On A (without reloading) change the description and click away | A shows "This issue was changed by another teammate. Reload it before saving." **Reload issue** shows B's title | |
-| 24 | On A create a second issue, then delete it | Gone on A and on B after reload | |
+| 22 | On B choose **Edit issue**, change the description and save | Saved; A sees it after reload | |
+| 23 | **Conflict:** open the issue on A and B. On both, choose **Edit issue**. On B change the title and save. On A change the description and save | A shows "This issue changed on another computer." **Reload issue** shows B's title | |
+| 24 | On A create a second issue, then delete it | In Trash on A, and gone from the list on B after reload | |
 | 25 | On A: user menu → **Backups** → **Back up now** | "Backup saved…"; list count goes up | |
-| 26 | On A: Members → key icon next to B → Reset password. Note the temporary password | Temporary password shown once | |
+| 26 | On A: **People & invitations** → key icon next to B → Reset password. Note the temporary password | Temporary password shown once | |
 | 27 | On B reload | B is signed out | |
 | 28 | On B sign in with the temporary password | Forced "Choose a new password" screen; nothing else accessible | |
 | 29 | Set a new password | B sees the team again | |
@@ -527,10 +525,10 @@ Write PASS or FAIL in each box. Stop at the first FAIL and note what you saw.
 When every row is PASS, replace the warning at the top of 13b with the date and
 your name.
 
-### 13c. Verification status (honest)
+### 13c. Verification status
 
-What was verified for this release on the build machine (Windows 10, Docker
-Desktop). The build machine itself had internet access throughout.
+Checked on a Windows 10 computer with Docker Desktop and internet access. Not every row is
+repeated for each release; CI repeats the automatic ones.
 
 | Item | Status |
 |---|---|

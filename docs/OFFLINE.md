@@ -1,7 +1,7 @@
 # Running BugsTow offline
 
-BugsTow can operate entirely offline after installation. It has no cloud
-features; the only time it reaches the internet is a GitHub import/export you start:
+BugsTow works offline after installation. The only time it reaches the internet is a GitHub
+import or export you start:
 
 - **Installed app:** GitHub import/export works out of the box and contacts GitHub
   only at the moment you click **Import** or **Export**. `BUGSTOW_OFFLINE=true` in
@@ -28,8 +28,8 @@ version: what "offline" means and how to check it yourself.
 Browsers enforce this as well: a Team server sends a Content-Security-Policy
 with `connect-src 'self'`, so pages it serves cannot open connections to other
 hosts. The installed desktop app adds exactly one host, `https://api.github.com`,
-for Local's GitHub import/export (and drops it with `BUGSTOW_OFFLINE=true`). The full audit is in
-[`RELEASE_OFFLINE.md` §11](RELEASE_OFFLINE.md#11-network-connections-audited).
+for Local's GitHub import/export (and drops it with `BUGSTOW_OFFLINE=true`). The full list is in
+[`RELEASE_OFFLINE.md` §11](RELEASE_OFFLINE.md#11-network-connections).
 
 ## Where data is stored
 

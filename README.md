@@ -16,7 +16,7 @@
   <img src="docs/screenshots/workspace.jpg" alt="BugsTow showing open issues grouped into Storefront, Mobile app and Help center projects, with the Local and Team switch at the bottom of the sidebar" />
 </picture>
 
-Write down a bug the moment you see it, add a screenshot, and put it in a project. When you sit down to fix things, the list is waiting. Copy an issue as a prompt for your coding assistant, or pull in the issues from a GitHub repository.
+Write down a bug when you see it, with a screenshot, and sort it into a project. Later, work through the list, or copy an issue as a prompt for your coding assistant. You can also import the issues from a GitHub repository.
 
 BugsTow is free and open source. There is no account to create with us, no hosted service and no cloud storage: your issues stay on your computer.
 
@@ -56,29 +56,31 @@ Switch any time with the **Local | Team** switch at the bottom of the sidebar. S
 1. **Let them reach your computer.** Same Wi-Fi or office: run `bugstow start --lan`. Somewhere else: install [Tailscale](https://tailscale.com) (free) on your PC and theirs, run `bugstow share`, and share your PC with them in Tailscale.
 2. **Send a link.** In Team, open **People & invitations** → **Create invite link** → **Copy**, and send it in any chat.
 3. **They join.** They open the link, pick a username and password, and they're in. No email is needed or sent.
-4. **Make it their home.** If they installed BugsTow, they run the setup command shown in Team once. Their regular BugsTow shortcut then opens the shared workspace.
+4. **Optional: point their shortcut at it.** If they have BugsTow installed, they choose **Copy setup command** at the top of your workspace and run it once. Their BugsTow shortcut then opens it every time.
 
 Each link works once, for one person, for 7 days. People you invite see every project in that workspace; to keep one to yourself, move it to a workspace only you are in (**⋯** next to the project → **Move to workspace**). Your computer needs to be on while they use BugsTow. [Step by step](docs/INSTALL.md#people-on-other-networks-bugstow-share).
 
 ## What you can do
 
-<img src="docs/screenshots/issue.jpg" alt="An open issue with its description, a Copy prompt button and Mark completed" width="100%" />
+<img src="docs/screenshots/capture.jpg" alt="The New issue dialog with title, description, project, type, priority, optional report details and screenshots" width="100%" />
 
-<img src="docs/screenshots/capture.jpg" alt="The New issue dialog with Fix writing and Voice controls, a custom Performance badge, and screenshot attachments" width="100%" />
+**Write it down.** Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac), give the issue a title and paste your screenshots. Everything else is optional: project, type or your own badge, priority, steps to reproduce, expected and actual behavior. **Fix spelling & grammar** runs on your computer, and so does **Voice** in browsers that support it. BugsTow points out similar issues you already have.
 
-- **Capture quickly.** Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, type or use on-device voice input, and paste or select as many screenshots as the issue needs.
-- **Clean up rough notes.** **Fix writing** corrects spelling, grammar and punctuation without changing what you meant.
-- **Keep it organised.** Projects, built-in or custom issue badges, priorities, search, status/priority/severity filters, sorting, and a Completed list for finished work. Set an issue to Open, In Progress, Blocked, or Fixed from its detail view.
-- **Recover and collaborate.** Trash keeps deleted issues recoverable; Team adds comments, activity, and private issue links. Select several issues for bulk changes, or use the optional Kanban board.
-- **Stay in your workflow.** Choose a local prompt template, see similar existing issues, attach GitHub fix links, and download issue text as CSV or Markdown. The optional [Capture extension](extension/README.md) opens a reviewable draft from a page you choose.
-- **Report a bug clearly.** Add optional severity, steps to reproduce, expected and actual behavior, environment, version, and notes under **More report details**. BugsTow does not collect system details automatically. Copy with prompt includes anything you entered.
-- **Hand it to your AI assistant.** **Copy with prompt** gives you ready-to-paste instructions and includes the screenshot when the destination supports rich paste.
-- **Export to GitHub.** Export all issues or one project to a repository using a token with Issues: Read and write. Existing GitHub links are skipped; screenshots stay in BugsTow.
-- **Import from GitHub.** Paste a repository link. Importing again adds new issues and follows open/closed, without duplicates. Import does not change anything on GitHub.
-- **Work together.** Copy one Local project to Team, assign issues, keep several workspaces, and move a project between them.
-- **Keep copies.** Team backs up daily, and can copy each backup to a second drive. Local can download a backup file, optionally encrypted.
+<img src="docs/screenshots/board.jpg" alt="The board with Open, In Progress, Blocked and Fixed columns" width="100%" />
 
-Light and dark themes, keyboard shortcuts and phone-sized screens are supported.
+**Keep track.** Use the list or the board. Issues are Open, In Progress, Blocked or Fixed, and you can search, filter, sort or change several at once. Deleted issues go to Trash until you restore them or delete them for good.
+
+<img src="docs/screenshots/issue.jpg" alt="An open issue with its status, description, screenshot, and the Copy with prompt and Mark completed buttons" width="100%" />
+
+**Fix it.** **Copy with prompt** copies the issue as instructions for a coding assistant, with the screenshot where the app you paste into accepts one. There are six prompt templates, or write your own. You can link the pull request or commit that fixed the issue.
+
+**Work with others.** In Team you can assign issues, comment, see what changed and copy a link to an issue. A project can be moved to another workspace.
+
+**Use it with GitHub.** Import a repository's issues by pasting its link. Importing again adds the new ones and updates which are open or closed, and nothing changes on GitHub. You can also export issues to a repository with a token that has *Issues: Read and write*; screenshots are not sent.
+
+**Take your data out.** Team is backed up daily, with an optional copy on a second drive. Local can download a backup, encrypted if you like. Both export CSV and Markdown.
+
+There is also an optional [Chrome and Edge extension](extension/README.md) that starts an issue from the page you're on.
 
 ## Your data
 
@@ -91,9 +93,11 @@ Light and dark themes, keyboard shortcuts and phone-sized screens are supported.
 | Command | What it does |
 | --- | --- |
 | `bugstow` | Start BugsTow (if needed) and open it |
-| `bugstow stop` · `bugstow status` | Stop it · see whether it's running and where the data is |
+| `bugstow stop` · `bugstow restart` | Stop it · stop and start it again |
+| `bugstow status` · `bugstow logs` | See whether it's running and where the data is · show the log |
 | `bugstow start --lan` | Let devices on your Wi-Fi connect |
 | `bugstow share` · `bugstow unshare` | Let people elsewhere connect through Tailscale · stop |
+| `bugstow connect <address>` · `bugstow disconnect` | Make the shortcut open someone else's workspace · go back to this computer |
 | `bugstow reset-password <username>` | Set a temporary password for someone who forgot theirs |
 | `bugstow uninstall` | Remove the app; your data folder is kept |
 
