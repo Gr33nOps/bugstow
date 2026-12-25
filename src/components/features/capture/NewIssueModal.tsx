@@ -6,6 +6,7 @@ import { DuplicateSuggestions } from '../../common/DuplicateSuggestions'
 import { IssueReportFields } from '../../common/IssueReportFields'
 import { normalizeCustomBadge } from '../../../lib/writingAssist'
 import { WritingTools } from '../../common/WritingTools'
+import { pastedImages } from '../../../lib/pasteImages'
 import { useDialogFocus } from '../../../hooks/useDialogFocus'
 
 interface AttachedScreenshot {
@@ -118,14 +119,7 @@ export function NewIssueModal({
 
   // Paste handler inside modal
   const handlePaste = useCallback((e: ClipboardEvent) => {
-    const items = Array.from(e.clipboardData?.items || [])
-    const imageFiles: File[] = []
-    for (const item of items) {
-      if (item.type.startsWith('image/')) {
-        const file = item.getAsFile()
-        if (file) imageFiles.push(file)
-      }
-    }
+    const imageFiles = pastedImages(e)
     if (imageFiles.length > 0) {
       e.preventDefault()
       addFiles(imageFiles)

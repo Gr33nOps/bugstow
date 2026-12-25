@@ -43,7 +43,7 @@ export const DEFAULT_SETTINGS: ApplicationSettings = {
 export async function getDB(): Promise<IDBPDatabase<BugstowDBSchema>> {
   if (dbPromise) return dbPromise
 
-  dbPromise = openDB<BugstowDBSchema>(DB_NAME, DB_VERSION, {
+  const opening = openDB<BugstowDBSchema>(DB_NAME, DB_VERSION, {
     upgrade(db, oldVersion, newVersion, transaction) {
       // Version 1: Initial schema
       if (oldVersion < 1) {
@@ -84,8 +84,13 @@ export async function getDB(): Promise<IDBPDatabase<BugstowDBSchema>> {
       dbPromise = null
     }
   })
+  dbPromise = opening
+  // A failed open must not be remembered, or nothing works until a reload.
+  opening.catch(() => {
+    if (dbPromise === opening) dbPromise = null
+  })
 
-  return dbPromise
+  return opening
 }
 
 export async function clearAllData(): Promise<void> {
@@ -100,7 +105,8 @@ export async function clearAllData(): Promise<void> {
     await tx.objectStore('settings').put({ id: 'app_settings', ...DEFAULT_SETTINGS })
     await tx.done
   } catch (err) {
-    tx.abort()
+    try { tx.abort() } catch { /* already closed */ }
+    await tx.done.catch(() => {})
     throw err
   }
 }

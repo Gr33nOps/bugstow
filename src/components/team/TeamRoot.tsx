@@ -19,7 +19,7 @@ function Loading() {
  * an account" on it): add the workspace to their account, then open it.
  */
 function useAcceptPendingInvite(signedIn: boolean) {
-  const [state, setState] = useState<'idle' | 'working' | 'failed'>('idle')
+  const [state, setState] = useState<'idle' | 'working' | 'expired' | 'failed'>('idle')
   useEffect(() => {
     const token = signedIn ? pendingInvite() : ''
     if (!token) return
@@ -31,8 +31,9 @@ function useAcceptPendingInvite(signedIn: boolean) {
       body: JSON.stringify({ token }),
     })
       .then(async r => {
-        clearPendingInvite()
-        if (!r.ok) return setState('failed')
+        // Only a real "no" uses the link up; after a hiccup, a reload tries again.
+        if (r.ok || r.status === 404) clearPendingInvite()
+        if (!r.ok) return setState(r.status === 404 ? 'expired' : 'failed')
         const { teamId } = await r.json()
         try {
           localStorage.setItem('bugstow_active_team', teamId)
@@ -81,9 +82,11 @@ export default function TeamRoot({
   const user = session.data.user
   return (
     <>
-      {invite === 'failed' && (
+      {(invite === 'failed' || invite === 'expired') && (
         <div role="alert" className="px-4 py-2 text-sm bg-amber-50 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border-b border-amber-300 dark:border-amber-800">
-          That invite link has expired or was already used. Ask for a new one.
+          {invite === 'expired'
+            ? 'That invite link has expired or was already used. Ask for a new one.'
+            : 'Could not join with that invite link just now. Reload the page to try again.'}
         </div>
       )}
       <TeamApp

@@ -21,9 +21,18 @@ chrome.storage.local.get('bugstowOrigin').then(result => {
 document.getElementById('save').addEventListener('click', async () => {
   const origin = originFrom(target.value)
   if (!origin) { status.textContent = 'Enter a localhost address or an HTTPS Team address.'; return }
-  const allowed = await chrome.permissions.request({ origins: [`${origin}/*`] })
-  if (!allowed) { status.textContent = 'BugsTow address access was not granted.'; return }
-  await chrome.storage.local.set({ bugstowOrigin: origin })
+  // The permission prompt can close this popup before the answer arrives, so
+  // the address is saved first and taken back if access is refused.
+  const previous = savedOrigin
+  const saved = chrome.storage.local.set({ bugstowOrigin: origin })
+  const allowed = await chrome.permissions.request({ origins: [`${origin}/*`] }).catch(() => false)
+  await saved
+  if (!allowed) {
+    if (previous) await chrome.storage.local.set({ bugstowOrigin: previous })
+    else await chrome.storage.local.remove('bugstowOrigin')
+    status.textContent = 'BugsTow address access was not granted.'
+    return
+  }
   savedOrigin = origin
   target.value = origin
   status.textContent = 'Address saved. Choose what to capture.'

@@ -123,9 +123,10 @@ function saveSettings(s) {
 /** This computer's address on the Wi-Fi / office network (see net.mjs). */
 const lanAddress = () => pickLanAddress(os.networkInterfaces())
 
-function urls(s) {
+function urls(s, { needNetwork = true } = {}) {
   if (s.lan) {
-    const ip = lanAddress()
+    // Commands that don't serve anyone (reset-password) work without a network.
+    const ip = lanAddress() || (needNetwork ? null : '127.0.0.1')
     if (!ip) fail('No network connection found, so phones cannot reach this PC. Run: bugstow start --local')
     const base = `https://${ip}:${s.port}`
     return { base, open: base, probe: { proto: 'https', port: s.port } }
@@ -237,28 +238,29 @@ function forceKillProcess(pid) {
   }
 }
 
+/** Start a program and leave it running. A missing one (xdg-open on a minimal
+ * Linux, say) arrives as an 'error' event, which would otherwise crash us. */
+function launch(command, args, onError) {
+  try {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore' })
+    child.on('error', onError)
+    child.unref()
+  } catch {
+    onError()
+  }
+}
+
 function openBrowser(url) {
   if (process.env.BUGSTOW_NO_BROWSER === '1') return
-  const opts = { detached: true, stdio: 'ignore' }
-  try {
-    if (process.platform === 'win32') spawn('rundll32', ['url.dll,FileProtocolHandler', url], opts).unref()
-    else if (process.platform === 'darwin') spawn('open', [url], opts).unref()
-    else spawn('xdg-open', [url], opts).unref()
-  } catch {
-    say(`  Open this address in your browser: ${url}`)
-  }
+  const tell = () => say(`  Open this address in your browser: ${url}`)
+  if (process.platform === 'win32') launch('rundll32', ['url.dll,FileProtocolHandler', url], tell)
+  else launch(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], tell)
 }
 
 /** Opens a folder in the file manager. */
 function openFolder(dir) {
-  const opts = { detached: true, stdio: 'ignore' }
-  try {
-    if (process.platform === 'win32') spawn('explorer.exe', [dir], opts).unref()
-    else if (process.platform === 'darwin') spawn('open', [dir], opts).unref()
-    else spawn('xdg-open', [dir], opts).unref()
-  } catch {
-    // the path was printed already
-  }
+  const command = { win32: 'explorer.exe', darwin: 'open' }[process.platform] || 'xdg-open'
+  launch(command, [dir], () => {}) // the path was printed already
 }
 
 /** A first sign-in token, until the server reports that setup is done. */
@@ -296,13 +298,13 @@ function userSettings() {
 }
 
 // ── server process ───────────────────────────────────────────────────────────
-function serverEnv(s) {
+function serverEnv(s, options) {
   let secret = readText(SECRET_FILE)
   if (secret.length < 32) {
     secret = randomBytes(32).toString('base64url')
     writePrivate(SECRET_FILE, secret)
   }
-  const u = urls(s)
+  const u = urls(s, options)
   const env = {
     ...process.env,
     ...userSettings(),
@@ -440,10 +442,12 @@ async function start({ open = true } = {}) {
  */
 async function stop({ quiet = false } = {}) {
   const s = readSettings()
-  const u = urls(s)
   // Only stop a process that is really BugsTow: after a reboot the port may
-  // be free, or held by some other program.
-  if (!isBugstow(await portAnswers(s.port))) {
+  // be free, or held by some other program. Ask it the way it answered, which
+  // is not always the saved mode (and must work without a network).
+  const found = await portAnswers(s.port)
+  const probe = { proto: found?.proto, port: s.port }
+  if (!isBugstow(found)) {
     if (!quiet) say('  BugsTow is not running.')
     fs.rmSync(PID_FILE, { force: true })
     return true
@@ -459,12 +463,12 @@ async function stop({ quiet = false } = {}) {
   }
   killProcess(pid)
   const gracefulUntil = Date.now() + 3000
-  while ((await health(u.probe, 500)) && Date.now() < gracefulUntil) await new Promise(r => setTimeout(r, 200))
-  if (isBugstow(await health(u.probe))) forceKillProcess(pid)
+  while ((await health(probe, 500)) && Date.now() < gracefulUntil) await new Promise(r => setTimeout(r, 200))
+  if (isBugstow(await health(probe))) forceKillProcess(pid)
   const forcedUntil = Date.now() + 7000
-  while ((await health(u.probe, 500)) && Date.now() < forcedUntil) await new Promise(r => setTimeout(r, 200))
+  while ((await health(probe, 500)) && Date.now() < forcedUntil) await new Promise(r => setTimeout(r, 200))
   fs.rmSync(PID_FILE, { force: true })
-  if (isBugstow(await health(u.probe))) {
+  if (isBugstow(await health(probe))) {
     say(`  Could not stop BugsTow (process ${pid}). Close it yourself and try again.`)
     return false
   }
@@ -474,10 +478,10 @@ async function stop({ quiet = false } = {}) {
 
 async function status() {
   const s = readSettings()
-  const u = urls(s)
-  const h = await health(u.probe)
+  const h = await portAnswers(s.port)
+  const host = h?.proto === 'https' ? lanAddress() || 'localhost' : 'localhost'
   say(`  BugsTow ${VERSION}`)
-  say(`  Status:  ${isBugstow(h) ? `running at ${u.base}` : 'stopped'}`)
+  say(`  Status:  ${isBugstow(h) ? `running at ${h.proto}://${host}:${s.port}` : 'stopped'}`)
   say(`  Mode:    ${s.lan ? 'phones and other computers on this network can connect (HTTPS)' : 'this PC only'}`)
   if (s.shareUrl && !s.lan) say(`  Shared:  ${s.shareUrl} (people you share this PC with in Tailscale)`)
   if (remoteWorkspaceTarget(s)) say(`  Opens:   ${remoteWorkspaceTarget(s)} (shared Team workspace)`)
@@ -488,7 +492,12 @@ async function status() {
 
 /** Remember a Team server so the shortcut opens it instead of this PC's server. */
 function connectRemote(input) {
-  const url = normalizeRemoteWorkspaceUrl(input)
+  let url
+  try {
+    url = normalizeRemoteWorkspaceUrl(input)
+  } catch (e) {
+    fail(e.message)
+  }
   const s = readSettings()
   saveSettings({ ...s, remoteWorkspaceUrl: url })
   say(`  BugsTow will now open your shared Team workspace: ${url}`)
@@ -522,7 +531,7 @@ function resetPassword(email) {
   const cmd = serverCommand()
   const r = spawnSync(process.execPath, ['--import', 'tsx', 'src/reset-password.ts', email], {
     cwd: cmd.cwd,
-    env: serverEnv(s),
+    env: serverEnv(s, { needNetwork: false }),
     stdio: 'inherit',
   })
   process.exit(r.status ?? 0)
@@ -557,7 +566,7 @@ function uninstall() {
     fs.rmSync(nodeDir, { recursive: true, force: true })
     fs.rmSync(binDir, { recursive: true, force: true })
     fs.rmSync(path.join(os.homedir(), '.local', 'bin', 'bugstow'), { force: true })
-    fs.rmSync(path.join(os.homedir(), '.local', 'share', 'applications', 'bugstow.desktop'), { force: true })
+    fs.rmSync(path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'applications', 'bugstow.desktop'), { force: true })
     fs.rmSync(path.join(os.homedir(), 'Applications', 'BugsTow.app'), { recursive: true, force: true })
   }
   say('  BugsTow was removed.')
@@ -565,7 +574,6 @@ function uninstall() {
   say('  Installing again later picks them up. Delete that folder yourself to erase them.')
 }
 
-/** Stops tailscale serve for BugsTow's port; quiet if Tailscale is gone. */
 /** Stops BugsTow's own tailscale serve entry, and only that one. */
 function turnOffServe(port) {
   const bin = findTailscale()
@@ -641,7 +649,7 @@ async function unshare() {
   const s = readSettings()
   turnOffServe(s.port)
   if (s.shareUrl) {
-    await stop({ quiet: true })
+    if (!(await stop({ quiet: true }))) fail('Tailscale sharing is off, but BugsTow could not be restarted. Close it yourself, then run: bugstow unshare')
     saveSettings({ ...s, shareUrl: '' })
     await start({ open: false })
   }
@@ -698,7 +706,7 @@ async function applyFlags() {
     if (!Number.isInteger(p) || p < 1024 || p > 65535) fail('Use a port between 1024 and 65535.')
     if (p !== s.port) {
       // Stop the copy on the old port before moving.
-      await stop({ quiet: true })
+      if (!(await stop({ quiet: true }))) fail(`BugsTow is still running on port ${s.port}, so the port was not changed.`)
       if (s.shareUrl) {
         // The Tailscale address includes the port.
         turnOffServe(s.port)
@@ -710,7 +718,7 @@ async function applyFlags() {
     }
   }
   if (changed) {
-    await stop({ quiet: true })
+    if (!(await stop({ quiet: true }))) fail('BugsTow could not be stopped, so nothing was changed.')
     saveSettings(s)
   }
 }
@@ -776,6 +784,11 @@ switch (cmd) {
   case 'uninstall':
     if (!(await stop({ quiet: true }))) {
       say('  Could not stop BugsTow first; close it yourself if some files are left behind.')
+    }
+    // Leave nothing published in Tailscale that no longer has an app behind it.
+    if (readSettings().shareUrl) {
+      turnOffServe(readSettings().port)
+      saveSettings({ ...readSettings(), shareUrl: '' })
     }
     uninstall()
     break

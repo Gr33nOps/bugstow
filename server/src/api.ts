@@ -55,6 +55,18 @@ function now(): string {
   return new Date().toISOString()
 }
 
+const DEFAULT_COLOR = '#5B50F6'
+/** Request fields can be any JSON type; only text is stored as text. */
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+
+function recordEvent(issueId: string, teamId: string, authorId: string, kind: string, body: string, at: string): void {
+  db.prepare('insert into issue_events (id, issue_id, team_id, author_id, kind, body, created_at) values (?, ?, ?, ?, ?, ?, ?)')
+    .run(randomUUID(), issueId, teamId, authorId, kind, body.slice(0, 4000), at)
+}
+
 function qp(req: import('express').Request, key: string): string | undefined {
   const v = req.query[key]
   return typeof v === 'string' ? v : undefined
@@ -359,7 +371,14 @@ api.delete(
       res.status(400).json({ error: 'Cannot remove the last owner of a team.' })
       return
     }
-    db.prepare('delete from team_members where team_id = ? and user_id = ?').run(teamId, targetUserId)
+    db.transaction(() => {
+      db.prepare('delete from team_members where team_id = ? and user_id = ?').run(teamId, targetUserId)
+      // Links and invitations they made would let them (or others) back in.
+      db.prepare('delete from invite_links where team_id = ? and created_by = ? and used_by is null').run(teamId, targetUserId)
+      db.prepare('delete from team_invites where team_id = ? and invited_by = ? and accepted_at is null').run(teamId, targetUserId)
+      // Their issues stay, without an assignee who can no longer see them.
+      db.prepare('update issues set assignee_id = null, updated_at = ? where team_id = ? and assignee_id = ?').run(now(), teamId, targetUserId)
+    })()
     res.json({ removed: true })
   })
 )
@@ -464,7 +483,15 @@ api.post(
     const ts = now()
     db.prepare(
       'insert into projects (id, team_id, name, color, description, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, teamId, name, req.body?.color || '#5B50F6', req.body?.description || null, ts, ts)
+    ).run(
+      id,
+      teamId,
+      name,
+      /^#[0-9a-f]{3,8}$/i.test(text(req.body?.color)) ? req.body.color : DEFAULT_COLOR,
+      text(req.body?.description).trim() || null,
+      ts,
+      ts
+    )
     const project = db.prepare('select * from projects where id = ?').get(id)
     res.status(201).json({ project })
   })
@@ -527,7 +554,7 @@ api.post(
     if (clash.n > 0) {
       res.status(409).json({
         code: 'GITHUB_DUPLICATE',
-        error: `The other workspace already has ${clash.n} of these GitHub issues. Delete them there first, or import the repository there instead.`,
+        error: `The other workspace already has ${clash.n} of these GitHub issues. Delete them there first (also from Trash), or import the repository there instead.`,
       })
       return
     }
@@ -536,6 +563,9 @@ api.post(
       db.prepare('update projects set team_id = ?, updated_at = ? where id = ?').run(toTeamId, ts, projectId)
       db.prepare(
         `update screenshots set team_id = ? where issue_id in (select id from issues where project_id = ?)`
+      ).run(toTeamId, projectId)
+      db.prepare(
+        `update issue_events set team_id = ? where issue_id in (select id from issues where project_id = ?)`
       ).run(toTeamId, projectId)
       // Assignees who aren't in the destination workspace are unassigned.
       db.prepare(
@@ -566,6 +596,41 @@ function projectInTeam(projectId: unknown, teamId: string): boolean {
 function assigneeInTeam(assigneeId: unknown, teamId: string): boolean {
   if (assigneeId == null || assigneeId === '') return true
   return typeof assigneeId === 'string' && teamRole(assigneeId, teamId) !== null
+}
+/** What the activity list records, and the column it comes from. */
+const EVENT_COLUMNS = [
+  ['status', 'workflow_status'],
+  ['priority', 'priority'],
+  ['assignment', 'assignee_id'],
+  ['project', 'project_id'],
+  ['title', 'title'],
+  ['description', 'description'],
+  ['type', 'type'],
+] as const
+/** Issues from before 2.9 have no workflow_status; their status counts. */
+function before(row: Record<string, unknown>, column: string): unknown {
+  return column === 'workflow_status' ? row.workflow_status ?? row.status : row[column]
+}
+function eventValue(kind: string, value: unknown): string {
+  if (value == null) return kind === 'project' ? 'No project' : 'Unassigned'
+  return String(value)
+}
+interface IssueEvent { id: string; kind: string; body: string; [k: string]: unknown }
+/**
+ * Events store ids, so a renamed project or person shows the current name.
+ * Rows from older versions used other names for the same kinds.
+ */
+function readableEvent(event: IssueEvent, teamId: string): IssueEvent {
+  const kind = event.kind === 'assigneeId' ? 'assignment' : event.kind === 'projectId' ? 'project' : event.kind
+  if (kind === 'trash') return { ...event, kind, body: 'Moved to Trash' }
+  if (kind !== 'assignment' && kind !== 'project') return event
+  if (['', 'null', 'Unassigned', 'No project'].includes(event.body)) return { ...event, kind, body: eventValue(kind, null) }
+  if (kind === 'project') {
+    const project = db.prepare('select name from projects where id = ? and team_id = ?').get(event.body, teamId) as { name: string } | undefined
+    return { ...event, kind, body: project?.name || 'A project that is no longer here' }
+  }
+  const person = getUserById(event.body)
+  return { ...event, kind, body: person ? person.name || (person.email || '').replace(/@bugstow\.invalid$/, '') : 'A former teammate' }
 }
 function selectIssue(id: string) {
   const row = db.prepare(`${ISSUE_SELECT} where i.id = ?`).get(id) as IssueRow | undefined
@@ -639,7 +704,7 @@ api.post(
       teamId,
       req.body?.projectId || null,
       title,
-      req.body?.description || '',
+      text(req.body?.description),
       type,
       customType,
       status === 'fixed' ? 'fixed' : 'open',
@@ -690,7 +755,10 @@ api.patch(
       })
       return
     }
-    if (!projectInTeam(b.projectId, teamId) || !assigneeInTeam(b.assigneeId, teamId)) {
+    // An unchanged value is always fine: the form sends every field back.
+    const same = (value: unknown, column: string) => (value || null) === (current[column] || null)
+    if (!same(b.projectId, 'project_id') && !projectInTeam(b.projectId, teamId) ||
+        !same(b.assigneeId, 'assignee_id') && !assigneeInTeam(b.assigneeId, teamId)) {
       res.status(400).json({ error: 'Project or assignee is not part of this team.' })
       return
     }
@@ -738,26 +806,29 @@ api.patch(
     vals.push(stamp)
     // The version check is repeated inside the UPDATE so two saves racing past
     // the check above cannot both win.
-    const result = db
-      .prepare(`update issues set ${sets.join(', ')} where id = ? and updated_at = ?`)
-      .run(...vals, id, current.updated_at)
-    if (result.changes === 0) {
+    const saved = db.transaction(() => {
+      const result = db
+        .prepare(`update issues set ${sets.join(', ')} where id = ? and updated_at = ?`)
+        .run(...vals, id, current.updated_at)
+      if (result.changes === 0) return false
+      const after = db.prepare('select * from issues where id = ?').get(id) as Record<string, unknown>
+      for (const [kind, column] of EVENT_COLUMNS) {
+        if ((after[column] ?? null) !== (before(current, column) ?? null)) {
+          recordEvent(id, teamId, req.user!.id, kind, eventValue(kind, after[column]), stamp)
+        }
+      }
+      if (String(after.fix_references_json || '[]') !== String(current.fix_references_json || '[]')) {
+        recordEvent(id, teamId, req.user!.id, 'fix references', (fixReferences || []).join(', ') || 'Removed', stamp)
+      }
+      return true
+    })()
+    if (!saved) {
       res.status(409).json({
         error: 'This issue was changed by another teammate. Reload it before saving.',
         code: 'CONFLICT',
         issue: selectIssue(id),
       })
       return
-    }
-    for (const [key, column] of [['status', 'workflow_status'], ['priority', 'priority'], ['assigneeId', 'assignee_id'], ['projectId', 'project_id'], ['title', 'title'], ['description', 'description'], ['type', 'type']] as const) {
-      if (b[key] !== undefined && b[key] !== current[column]) {
-        db.prepare('insert into issue_events (id, issue_id, team_id, author_id, kind, body, created_at) values (?, ?, ?, ?, ?, ?, ?)')
-          .run(randomUUID(), id, teamId, req.user!.id, key === 'assigneeId' ? 'assignment' : key === 'projectId' ? 'project' : key, String(b[key] ?? 'Unassigned').slice(0, 4000), now())
-      }
-    }
-    if (fixReferences !== undefined && JSON.stringify(fixReferences) !== String(current.fix_references_json || '[]')) {
-      db.prepare('insert into issue_events (id, issue_id, team_id, author_id, kind, body, created_at) values (?, ?, ?, ?, ?, ?, ?)')
-        .run(randomUUID(), id, teamId, req.user!.id, 'fix references', fixReferences.join(', ').slice(0, 4000) || 'Removed', now())
     }
     res.json({ issue: selectIssue(id) })
   })
@@ -811,8 +882,8 @@ api.delete('/issues/purge', (req, res) => {
 api.get('/issues/activity', (req, res) => {
   const id = qp(req, 'id'), teamId = id ? teamIdForIssue(id) : null
   if (!teamId || !teamRole(req.user!.id, teamId)) { res.status(403).json({ error: 'Not allowed.' }); return }
-  const events = db.prepare('select e.id, e.author_id, e.kind, e.body, e.created_at, u.name as author_name from issue_events e left join user u on u.id = e.author_id where e.issue_id = ? order by e.created_at asc, e.rowid asc').all(id)
-  res.json({ events })
+  const events = db.prepare('select e.id, e.author_id, e.kind, e.body, e.created_at, u.name as author_name from issue_events e left join user u on u.id = e.author_id where e.issue_id = ? order by e.created_at asc, e.rowid asc').all(id) as IssueEvent[]
+  res.json({ events: events.map(event => readableEvent(event, teamId)) })
 })
 api.post('/issues/comments', (req, res) => {
   const id = qp(req, 'id'), teamId = id ? teamIdForIssue(id) : null
@@ -840,16 +911,21 @@ api.post('/issues/bulk', (req, res) => {
   const entries = Object.entries(changes) as Array<[string, unknown]>
   const valid = entries.every(([key, value]) => key === 'priority' ? typeof value === 'string' && PRIORITIES.includes(value) : key === 'status' ? typeof value === 'string' && STATUSES.includes(value) : key === 'projectId' ? projectInTeam(value, teamId) : key === 'assigneeId' ? assigneeInTeam(value, teamId) : key === 'trash' ? value === true && entries.length === 1 : false)
   if (!valid) { res.status(400).json({ error: 'Invalid bulk action.' }); return }
-  const rows = db.prepare(`select id from issues where team_id = ? and deleted_at is null and id in (${ids.map(() => '?').join(',')})`).all(teamId, ...ids)
+  const rows = db.prepare(`select * from issues where team_id = ? and deleted_at is null and id in (${ids.map(() => '?').join(',')})`).all(teamId, ...ids) as Array<Record<string, unknown> & { id: string }>
   if (rows.length !== ids.length) { res.status(400).json({ error: 'An issue is not in this workspace.' }); return }
   const ts = now()
   const tx = db.transaction(() => {
-    for (const id of ids) {
-      for (const [key, value] of entries) {
+    for (const row of rows) {
+      const id = row.id
+      for (const [key, raw] of entries) {
+        const value = raw || null // '' and null both mean "none"
+        const column = key === 'status' ? 'workflow_status' : key === 'projectId' ? 'project_id' : key === 'assigneeId' ? 'assignee_id' : key
+        if (key !== 'trash' && (before(row, column) ?? null) === value) continue
         if (key === 'trash') db.prepare('update issues set deleted_at = ?, updated_at = ? where id = ?').run(ts, ts, id)
         else if (key === 'status') db.prepare('update issues set status = ?, workflow_status = ?, updated_at = ? where id = ?').run(value === 'fixed' ? 'fixed' : 'open', value, ts, id)
-        else db.prepare(`update issues set ${key === 'projectId' ? 'project_id' : key === 'assigneeId' ? 'assignee_id' : 'priority'} = ?, updated_at = ? where id = ?`).run(value, ts, id)
-        db.prepare('insert into issue_events (id, issue_id, team_id, author_id, kind, body, created_at) values (?, ?, ?, ?, ?, ?, ?)').run(randomUUID(), id, teamId, req.user!.id, key, String(value), ts)
+        else db.prepare(`update issues set ${column} = ?, updated_at = ? where id = ?`).run(value, ts, id)
+        const kind = key === 'projectId' ? 'project' : key === 'assigneeId' ? 'assignment' : key
+        recordEvent(id, teamId, req.user!.id, kind, eventValue(kind, value), ts)
       }
     }
   })
@@ -882,9 +958,19 @@ api.get(
       res.status(404).json({ error: 'File missing.' })
       return
     }
-    res.setHeader('Content-Type', row.mime_type)
-    res.setHeader('Cache-Control', 'private, max-age=3600')
-    fs.createReadStream(abs).pipe(res)
+    const stream = fs.createReadStream(abs)
+    // Unreadable or removed meanwhile: answer, rather than crash the server.
+    stream.on('error', err => {
+      console.error('Could not read a screenshot:', err.message)
+      if (res.headersSent) res.destroy()
+      else res.status(404).json({ error: 'File missing.' })
+    })
+    stream.on('open', () => {
+      res.setHeader('Content-Type', row.mime_type)
+      res.setHeader('Cache-Control', 'private, max-age=3600')
+      stream.pipe(res)
+    })
+    res.on('close', () => stream.destroy())
   })
 )
 
@@ -910,17 +996,22 @@ api.post(
       return
     }
     const id = randomUUID()
-    db.prepare(
-      'insert into screenshots (id, issue_id, team_id, mime_type, filename, storage_path, created_at) values (?, ?, ?, ?, ?, ?, ?)'
-    ).run(
-      id,
-      issueId,
-      teamId,
-      stored.mimeType,
-      String(req.body?.filename || '').slice(0, 200) || null,
-      stored.storagePath,
-      now()
-    )
+    try {
+      db.prepare(
+        'insert into screenshots (id, issue_id, team_id, mime_type, filename, storage_path, created_at) values (?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        id,
+        issueId,
+        teamId,
+        stored.mimeType,
+        text(req.body?.filename).slice(0, 200) || null,
+        stored.storagePath,
+        now()
+      )
+    } catch (err) {
+      deleteScreenshotFile(stored.storagePath) // no row would ever point at it
+      throw err
+    }
     res.status(201).json({ id })
   })
 )
@@ -958,7 +1049,8 @@ interface GhIssue {
 }
 function mapType(labels: Array<{ name?: string } | string>): 'bug' | 'uiux' | 'idea' {
   const names = labels.map(l => (typeof l === 'string' ? l : l.name || '').toLowerCase())
-  if (names.some(n => /(ui|ux|design|css|layout|visual)/.test(n))) return 'uiux'
+  // "ui" and "ux" only as whole words: "build" and "required" contain them too.
+  if (names.some(n => /(^|[^a-z])(ui|ux|uiux)([^a-z]|$)|design|css|layout|visual/.test(n))) return 'uiux'
   if (names.some(n => /(feature|enhancement|idea|proposal|request)/.test(n))) return 'idea'
   return 'bug'
 }
@@ -1021,7 +1113,8 @@ api.post(
     }
     const repo = String(req.body?.repo || '')
       .trim()
-      .replace(/^https?:\/\/github\.com\//, '')
+      .replace(/^(https?:\/\/)?(www\.)?github\.com\//i, '')
+      .replace(/^([^/]+\/[^/?#]+)[/?#].*$/, '$1')
       .replace(/\.git$/, '')
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.includes('..')) {
       res.status(400).json({ code: 'INVALID_REPO', error: 'Repo must be in the form "owner/name".' })
@@ -1048,7 +1141,7 @@ api.post(
     try {
       for (let page = 1; page <= GITHUB_MAX_PAGES; page++) {
         const url = `https://api.github.com/repos/${repo}/issues?state=${state}&per_page=100&page=${page}`
-        const resp = await fetch(url, { headers })
+        const resp = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) })
         if (!resp.ok) {
           const code = githubErrorCode(resp.status, resp.headers.get('x-ratelimit-remaining'), Boolean(token))
           res.status(code === 'NETWORK' ? 502 : 400).json({ code, error: GITHUB_ERROR_TEXT[code] })
@@ -1084,7 +1177,7 @@ api.post(
         const ts = now()
         db.prepare(
           'insert into projects (id, team_id, name, color, description, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?)'
-        ).run(target, teamId, newProjectName, '#5B50F6', `Imported from github.com/${repo}`, ts, ts)
+        ).run(target, teamId, newProjectName, DEFAULT_COLOR, `Imported from github.com/${repo}`, ts, ts)
       }
       // Oldest first, so the newest GitHub issue is at the top.
       for (const gh of [...incoming].reverse()) {

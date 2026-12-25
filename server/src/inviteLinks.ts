@@ -64,6 +64,15 @@ export function claimInviteLink(token: unknown, login: string): boolean {
   return r.changes === 1
 }
 
+/** The sign-up that claimed a link failed: let the link be used again. */
+export function releaseInviteLink(token: unknown, login: string): void {
+  if (typeof token !== 'string' || !TOKEN_SHAPE.test(token)) return
+  db.prepare('update invite_links set claimed_login = null where token_hash = ? and claimed_login = ? and used_by is null').run(
+    hash(token),
+    login.toLowerCase()
+  )
+}
+
 /** After the account exists: add it to the link's team and use the link up. */
 export function completeClaimedInviteLink(userId: string, login: string): void {
   const link = db

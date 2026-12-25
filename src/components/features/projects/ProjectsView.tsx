@@ -59,7 +59,15 @@ export function ProjectsView({
       document.addEventListener('mousedown', handleClickOutside)
       window.addEventListener('resize', closeMenu)
       window.addEventListener('scroll', closeMenu, true)
+      const closeOnEscape = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        closeMenu()
+        menuButtonRef.current?.focus()
+      }
+      document.addEventListener('keydown', closeOnEscape, true)
       return () => {
+        document.removeEventListener('keydown', closeOnEscape, true)
         document.removeEventListener('mousedown', handleClickOutside)
         window.removeEventListener('resize', closeMenu)
         window.removeEventListener('scroll', closeMenu, true)

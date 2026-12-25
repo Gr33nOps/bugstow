@@ -29,6 +29,7 @@ import { FixReferences } from '../../common/FixReferences'
 import { WritingTools } from '../../common/WritingTools'
 import { normalizeCustomBadge } from '../../../lib/writingAssist'
 import { IssueReportFields, IssueReportSummary, PriorityBadge, STATUS_LABELS } from '../../common/IssueReportFields'
+import { isDialogOpen, pastedImages } from '../../../lib/pasteImages'
 import type { IssueDetails, IssuePriority, IssueSeverity, IssueStatus } from '../../../types'
 
 interface IssueDetailProps {
@@ -112,9 +113,6 @@ export function IssueDetail({
     setEditPriority(issue.priority || 'medium')
     setEditSeverity(issue.severity || null)
     setEditDetails(issue.details || {})
-    setEditPriority(issue.priority || 'medium')
-    setEditSeverity(issue.severity || null)
-    setEditDetails(issue.details || {})
     setKeepScreenshotIds(currentScreenshotIds)
     // Revoke object URLs for added previews
     newScreenshotsToAdd.forEach(s => URL.revokeObjectURL(s.previewUrl))
@@ -140,35 +138,33 @@ export function IssueDetail({
     if (!isEditing) return
 
     const handleEditPaste = (e: ClipboardEvent) => {
-      const items = Array.from(e.clipboardData?.items || [])
-      const imageItem = items.find(i => i.type.startsWith('image/'))
-      if (imageItem) {
-        const file = imageItem.getAsFile()
-        if (file) {
-          e.preventDefault()
-          const previewUrl = URL.createObjectURL(file)
-          setNewScreenshotsToAdd(prev => [
-            ...prev,
-            { blob: file, previewUrl, filename: file.name || `pasted-${Date.now()}.png` }
-          ])
-          onToast?.('Image pasted and attached!')
-        }
-      }
+      if (isDialogOpen()) return
+      const files = pastedImages(e)
+      if (files.length === 0) return
+      e.preventDefault()
+      const added = files.map(file => ({ blob: file, previewUrl: URL.createObjectURL(file), filename: file.name || `pasted-${Date.now()}.png` }))
+      setNewScreenshotsToAdd(prev => [...prev, ...added])
+      onToast?.('Image pasted and attached!')
     }
 
-    window.addEventListener('paste', handleEditPaste)
-    return () => window.removeEventListener('paste', handleEditPaste)
+    // On document, so it runs before the app's own paste handler on window.
+    document.addEventListener('paste', handleEditPaste)
+    return () => document.removeEventListener('paste', handleEditPaste)
   }, [isEditing, onToast])
 
   const handleStartEdit = () => {
+    setMenuOpen(false)
+    if (isEditing) return // keep what is being written
     setEditTitle(issue.title)
     setEditDesc(issue.description)
     setEditProject(issue.projectId)
     setEditType(issue.customType ? 'custom' : issue.type)
     setEditCustomType(issue.customType || '')
+    setEditPriority(issue.priority || 'medium')
+    setEditSeverity(issue.severity || null)
+    setEditDetails(issue.details || {})
     setKeepScreenshotIds(currentScreenshotIds)
     setNewScreenshotsToAdd([])
-    setMenuOpen(false)
     setIsEditing(true)
   }
 
@@ -629,7 +625,7 @@ export function IssueDetail({
             </div>
 
             <label className="mb-4 block text-xs font-semibold text-slate-600 dark:text-slate-300">Status
-              <select aria-label="Issue status" className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" value={issue.status} onChange={e => void onUpdate({ status: e.target.value as IssueStatus })}>
+              <select aria-label="Issue status" className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800" value={issue.status} onChange={e => { void onUpdate({ status: e.target.value as IssueStatus }).catch(() => onToast?.('Could not change the status. Please try again.', 'error')) }}>
                 {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>

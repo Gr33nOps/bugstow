@@ -10,7 +10,17 @@ export function normalizeIssueFields<T extends { status?: string; priority?: str
   }
 }
 
+/** The day a timestamp falls on for the person looking (dates are picked in local time). */
+function localDay(iso: string | undefined): string {
+  const date = new Date(iso || '')
+  if (Number.isNaN(date.getTime())) return ''
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+}
+
 export interface WorkflowFilters {
+  /** Project names by id, to sort by name (Team issues carry theirs). */
+  projectNames?: Record<string, string>
   query?: string
   project?: string
   type?: string
@@ -29,6 +39,7 @@ export interface WorkflowFilters {
 export function filterAndSortIssues<T extends {
   title: string; description: string | null; status: string; priority?: string | null; severity?: string | null;
   type: string; projectId?: string | null; project_id?: string | null;
+  project_name?: string | null; assignee_name?: string | null; assignee_email?: string | null;
   assignee_id?: string | null; createdAt?: string; created_at?: string; updatedAt?: string; updated_at?: string
 }>(issues: T[], filters: WorkflowFilters): T[] {
   const query = filters.query?.trim().toLowerCase() || ''
@@ -43,8 +54,8 @@ export function filterAndSortIssues<T extends {
     if (filters.type && filters.type !== 'all' && issue.type !== filters.type) return false
     if (filters.project && filters.project !== 'all' && (filters.project === 'unassigned' ? project !== null : project !== filters.project)) return false
     if (filters.assignee && filters.assignee !== 'all' && (filters.assignee === 'unassigned' ? Boolean(issue.assignee_id) : issue.assignee_id !== filters.assignee)) return false
-    const created = (issue.createdAt || issue.created_at || '').slice(0, 10)
-    const updated = (issue.updatedAt || issue.updated_at || '').slice(0, 10)
+    const created = localDay(issue.createdAt || issue.created_at)
+    const updated = localDay(issue.updatedAt || issue.updated_at)
     if (filters.createdFrom && created < filters.createdFrom || filters.createdTo && created > filters.createdTo || filters.updatedFrom && updated < filters.updatedFrom || filters.updatedTo && updated > filters.updatedTo) return false
     return !query || `${issue.title} ${issue.description || ''}`.toLowerCase().includes(query)
   })
@@ -56,8 +67,8 @@ export function filterAndSortIssues<T extends {
       case 'severity': return severityOrder[issue.severity || ''] ?? 0
       case 'status': return statusOrder[issue.status] ?? 0
       case 'type': return issue.type
-      case 'project': return issue.projectId ?? issue.project_id ?? ''
-      case 'assignee': return issue.assignee_id || ''
+      case 'project': return (issue.project_name || filters.projectNames?.[issue.projectId || ''] || '').toLowerCase()
+      case 'assignee': return (issue.assignee_name || issue.assignee_email || '').toLowerCase()
       case 'updated': return issue.updatedAt || issue.updated_at || ''
       case 'title': return issue.title.toLowerCase()
       default: return issue.createdAt || issue.created_at || ''

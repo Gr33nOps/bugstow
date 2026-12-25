@@ -23,6 +23,12 @@ describe('prompt templates', () => {
     expect(prompt).toContain('Screenshot')
   })
 
+  it('treats placeholders and $ signs inside the issue as plain text', () => {
+    const odd = { ...issue, title: 'Costs $& or {{description}}' }
+    expect(generatePromptWithTemplate(odd, null, 'custom', 'T: {{title}} / {{description}}'))
+      .toBe('T: Costs $& or {{description}} / The save button is hidden.')
+  })
+
   it('fills a custom local template without executing its text', () => {
     expect(generatePromptWithTemplate(issue, null, 'custom', 'Check {{title}}\n{{issue}}')).toContain('Check Dialog clips on mobile')
   })

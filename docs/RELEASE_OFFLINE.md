@@ -138,7 +138,7 @@ Look for `Setup token: XXXXXX-XXXXXX-XXXXXX-XXXXXX`. If the log scrolled away:
 docker exec bugstow npm run -s setup-token
 ```
 
-1. Open the server address in a browser and choose **My team**.
+1. Open the server address in a browser and choose **Team**.
 2. Enter the setup token, your name, email and a password → **Create administrator**.
 3. The token stops working immediately. From now on only invited people can
    register (unless you set `BUGSTOW_OPEN_SIGNUP=true`).
@@ -236,8 +236,9 @@ a certificate you supplied.
 
 ### Automatic backups (on by default)
 
-One backup shortly after start, then every `BUGSTOW_BACKUP_INTERVAL_HOURS`
-(default 24), keeping the newest `BUGSTOW_BACKUP_RETENTION` (default 7). Each
+One backup whenever the newest one is older than `BUGSTOW_BACKUP_INTERVAL_HOURS`
+(default 24; checked shortly after start and then every 15 minutes, so restarts
+don't add extra copies), keeping the newest `BUGSTOW_BACKUP_RETENTION` (default 7). Each
 backup is a folder in `/data/backups/<time>/` with:
 
 - `bugstow.sqlite`: a consistent copy of the database (single file)
@@ -463,7 +464,7 @@ Write PASS or FAIL in each box. Stop at the first FAIL and note what you saw.
 | # | Do this | Expected | PASS/FAIL |
 |---|---|---|---|
 | 8 | On A open `https://<A's IP>:8080`. Accept the warning **only this once** | BugsTow welcome page | |
-| 9 | Choose **My team**. Fill name/email/password but a **wrong** setup token → Create administrator | Refused: "setup token is missing or wrong" | |
+| 9 | Choose **Team**. Fill name/email/password but a **wrong** setup token → Create administrator | Refused: "setup token is missing or wrong" | |
 | 10 | Enter the **correct** token → Create administrator | You are signed in | |
 | 11 | Sign out. Without an invite link there is no way to create an account | Only "Sign in" is offered | |
 

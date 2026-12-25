@@ -254,3 +254,22 @@ test('Team screen audit: authentication, administration and dialogs', async ({ p
   await page.getByRole('button', { name: /^Trash/ }).filter({ visible: true }).first().click()
   await shot('trash')
 })
+
+test('A teammate’s newer change is never overwritten, and the notice is in view', async ({ page }) => {
+  const headers = { Origin: base }
+  const signIn = await page.context().request.post(`${base}/api/auth/sign-in/email`, { headers, data: { email: `${username}@bugstow.invalid`, password } })
+  expect(signIn.ok()).toBeTruthy()
+  const created = await page.context().request.post(`${base}/api/issues?teamId=${teamId}`, { headers, data: { title: 'Shared draft', description: '', type: 'bug' } })
+  const { issue } = await created.json()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto(`${base}/#team`)
+  await page.getByText('Shared draft').first().click()
+  await page.getByRole('button', { name: /^Edit/ }).first().click()
+  await page.locator('#team-edit-title').fill('Mine')
+  const theirs = await page.context().request.patch(`${base}/api/issues?id=${issue.id}`, { headers, data: { title: 'Theirs' } })
+  expect(theirs.ok()).toBeTruthy()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('This issue changed on another computer.')).toBeInViewport()
+  const list = await (await page.context().request.get(`${base}/api/issues?teamId=${teamId}`)).json()
+  expect(list.issues.find((item: { id: string }) => item.id === issue.id).title).toBe('Theirs')
+})

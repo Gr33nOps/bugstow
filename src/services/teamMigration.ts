@@ -1,11 +1,13 @@
 import type { BackupData } from '../types'
-import { createProject, copyIssueIn, listProjects, uploadScreenshot } from './teamApi'
+import { createProject, copyIssueIn, listProjects, uploadScreenshot, TeamApiError } from './teamApi'
 
 export interface MigrationResult {
   /** Projects created in the team (projects with the same name are reused). */
   projects: number
   issues: number
   screenshots: number
+  /** Screenshots that could not be copied (too large or damaged); their issues were. */
+  failedScreenshots: number
   /** GitHub issues that were already in the team and were left as they are. */
   alreadyThere: number
 }
@@ -71,6 +73,7 @@ export async function migrateBackupToTeam(
   let issueCount = 0
   let screenshotCount = 0
   let alreadyThere = 0
+  let failedScreenshots = 0
 
   for (const issue of backup.issues) {
     // Trash is a recovery area, not an active list. Keep it in the Local
@@ -109,10 +112,17 @@ export async function migrateBackupToTeam(
       if (!shot) continue
       const parsed = parseDataUrl(shot.dataUrl)
       if (!parsed) continue
-      await uploadScreenshot(created.id, parsed.base64, parsed.mimeType, shot.filename)
-      screenshotCount++
+      try {
+        await uploadScreenshot(created.id, parsed.base64, parsed.mimeType, shot.filename)
+        screenshotCount++
+      } catch (err) {
+        // One refused image must not stop the rest. Anything else (signed
+        // out, server gone) would fail for every issue, so stop there.
+        if (!(err instanceof TeamApiError) || ![400, 413].includes(err.status)) throw err
+        failedScreenshots++
+      }
     }
   }
 
-  return { projects: projectsCreated, issues: issueCount, screenshots: screenshotCount, alreadyThere }
+  return { projects: projectsCreated, issues: issueCount, screenshots: screenshotCount, failedScreenshots, alreadyThere }
 }

@@ -56,10 +56,16 @@ const TYPES = {
 const server = http.createServer((req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost')
-    let pathname = decodeURIComponent(url.pathname)
+    let pathname
+    try {
+      pathname = decodeURIComponent(url.pathname)
+    } catch {
+      res.writeHead(400).end('Bad request')
+      return
+    }
     let filePath = path.normalize(path.join(root, pathname))
     // Guard against path traversal.
-    if (!filePath.startsWith(root)) {
+    if (filePath !== root && !filePath.startsWith(root.endsWith(path.sep) ? root : root + path.sep)) {
       res.writeHead(403).end('Forbidden')
       return
     }
@@ -76,7 +82,9 @@ const server = http.createServer((req, res) => {
     }
     const ext = path.extname(filePath).toLowerCase()
     res.writeHead(200, { 'Content-Type': TYPES[ext] || 'application/octet-stream' })
-    fs.createReadStream(filePath).pipe(res)
+    fs.createReadStream(filePath)
+      .on('error', () => res.destroy())
+      .pipe(res)
   } catch {
     res.writeHead(500).end('Server error')
   }

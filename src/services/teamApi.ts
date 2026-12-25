@@ -241,6 +241,13 @@ export interface ScreenshotUpload {
   filename?: string
 }
 
+/** Some screenshots couldn't be saved. `ids` is what the issue has now; `uploadedIds` were added. */
+export class ScreenshotSyncError extends Error {
+  constructor(message: string, readonly ids: string[], readonly uploadedIds: string[]) {
+    super(message)
+  }
+}
+
 /** Apply an edit to an issue's screenshot collection and return its final IDs. */
 export async function syncIssueScreenshots(
   issueId: string,
@@ -250,19 +257,31 @@ export async function syncIssueScreenshots(
 ): Promise<string[]> {
   const keep = new Set(keepIds)
   const uploaded: string[] = []
-  for (const screenshot of additions) {
-    uploaded.push(
-      await uploadScreenshot(
-        issueId,
-        screenshot.base64,
-        screenshot.mimeType,
-        screenshot.filename,
-      ),
+  const deleted = new Set<string>()
+  try {
+    for (const screenshot of additions) {
+      uploaded.push(
+        await uploadScreenshot(
+          issueId,
+          screenshot.base64,
+          screenshot.mimeType,
+          screenshot.filename,
+        ),
+      )
+    }
+    // Upload first so a network failure never removes the user's existing images.
+    for (const id of currentIds) {
+      if (keep.has(id)) continue
+      await deleteScreenshot(id)
+      deleted.add(id)
+    }
+  } catch (err) {
+    // Say how far it got, so trying again doesn't upload the same images twice.
+    throw new ScreenshotSyncError(
+      err instanceof Error ? err.message : 'Could not update screenshots.',
+      [...currentIds.filter(id => !deleted.has(id)), ...uploaded],
+      uploaded,
     )
-  }
-  // Upload first so a network failure never removes the user's existing images.
-  for (const id of currentIds) {
-    if (!keep.has(id)) await deleteScreenshot(id)
   }
   return [...currentIds.filter((id) => keep.has(id)), ...uploaded]
 }

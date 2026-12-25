@@ -24,9 +24,19 @@ fs.mkdirSync(BACKUPS_DIR, { recursive: true })
 fs.mkdirSync(CERTS_DIR, { recursive: true })
 
 function boolEnv(name: string, dflt: boolean): boolean {
-  const v = process.env[name]
-  if (v === undefined) return dflt
+  const v = process.env[name]?.trim().toLowerCase()
+  if (!v) return dflt
   return v === 'true' || v === '1'
+}
+
+/** A number from the environment; anything unusable falls back to the default, with a notice. */
+export function numberEnv(name: string, dflt: number, min: number, max: number, integer = true): number {
+  const raw = process.env[name]?.trim()
+  if (!raw) return dflt
+  const n = Number(raw)
+  if (Number.isFinite(n) && n >= min && n <= max && (!integer || Number.isInteger(n))) return n
+  console.warn(`  Ignoring ${name}=${raw.slice(0, 40)} (needs a number from ${min} to ${max}); using ${dflt}.`)
+  return dflt
 }
 
 function parseTrustProxy(v: string | undefined): boolean | number {
@@ -49,7 +59,8 @@ function requireSecretInProd(value: string | undefined): string {
 }
 
 const DESKTOP = boolEnv('BUGSTOW_DESKTOP', false)
-const PORT = parseInt(process.env.PORT || '8080', 10)
+const PORT = numberEnv('PORT', 8080, 0, 65535)
+const BACKUP_RETENTION = numberEnv('BUGSTOW_BACKUP_RETENTION', 7, 1, 100_000)
 
 /**
  * The address people on other networks use to reach this desktop app, when
@@ -109,8 +120,8 @@ export const config = {
 
   /** Automatic local backups. */
   backupEnabled: boolEnv('BUGSTOW_BACKUP_ENABLED', true),
-  backupIntervalHours: parseFloat(process.env.BUGSTOW_BACKUP_INTERVAL_HOURS || '24'),
-  backupRetention: parseInt(process.env.BUGSTOW_BACKUP_RETENTION || '7', 10),
+  backupIntervalHours: numberEnv('BUGSTOW_BACKUP_INTERVAL_HOURS', 24, 0.25, 24 * 366, false),
+  backupRetention: BACKUP_RETENTION,
   /**
    * Optional second backup location on separate hardware (another drive, a USB
    * disk, a mounted NAS folder). Each backup is copied there as well. The
@@ -119,10 +130,7 @@ export const config = {
    * main disk. Empty = disabled.
    */
   backupExternalDir: (process.env.BUGSTOW_BACKUP_EXTERNAL_DIR || '').trim(),
-  backupExternalRetention: parseInt(
-    process.env.BUGSTOW_BACKUP_EXTERNAL_RETENTION || process.env.BUGSTOW_BACKUP_RETENTION || '7',
-    10
-  ),
+  backupExternalRetention: numberEnv('BUGSTOW_BACKUP_EXTERNAL_RETENTION', BACKUP_RETENTION, 1, 100_000),
   /**
    * Cloud backup settings from 2.5 and earlier that are still set. Cloud
    * backups were removed in 2.6; these are only named in a startup notice so
@@ -150,14 +158,15 @@ export const config = {
   setupTokenOverride: (process.env.BUGSTOW_SETUP_TOKEN || '').trim(),
   authSecret: requireSecretInProd(process.env.BUGSTOW_AUTH_SECRET),
   /** Public base URL of this server, used by better-auth for cookies/links. */
-  baseURL: process.env.BUGSTOW_BASE_URL || `http://localhost:${process.env.PORT || '8080'}`,
+  baseURL: process.env.BUGSTOW_BASE_URL || `http://localhost:${PORT}`,
   /**
    * Extra origins allowed to authenticate (besides baseURL). Comma-separated.
    * Teammates usually hit the same origin, so this is rarely needed.
    */
   trustedOrigins: (process.env.BUGSTOW_TRUSTED_ORIGINS || '')
     .split(',')
-    .map(s => s.trim())
+    // Browsers send an Origin without a trailing slash.
+    .map(s => s.trim().replace(/\/+$/, ''))
     .filter(Boolean)
     // The desktop app may be opened as localhost or 127.0.0.1 on this computer,
     // besides its base URL (a LAN address when phones connect over Wi-Fi).
@@ -174,12 +183,12 @@ export const config = {
    */
   shareUrl: SHARE_URL,
   /** Max screenshot upload size in bytes (default 10 MB). */
-  maxUploadBytes: parseInt(process.env.BUGSTOW_MAX_UPLOAD_BYTES || String(10 * 1024 * 1024), 10),
+  maxUploadBytes: numberEnv('BUGSTOW_MAX_UPLOAD_BYTES', 10 * 1024 * 1024, 1024, 500 * 1024 * 1024),
   /**
    * When true, anyone can self-register. Default false: after the first admin
    * exists, new members are created by admins / invited by email.
    */
-  openSignup: process.env.BUGSTOW_OPEN_SIGNUP === 'true',
+  openSignup: boolEnv('BUGSTOW_OPEN_SIGNUP', false),
   /**
    * Express "trust proxy" setting. Leave unset (false) when clients connect
    * directly; otherwise rate limiting could be bypassed with a forged

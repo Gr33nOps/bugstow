@@ -11,13 +11,15 @@ FROM node:22-slim AS server
 WORKDIR /app/server
 
 # better-sqlite3 ships prebuilt binaries; build tools are a fallback for
-# platforms without one. They are removed afterwards to keep the image small.
+# platforms without one. Installed and removed in one step, or the image would
+# still carry them.
+COPY server/package.json server/package-lock.json* ./
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 make g++ \
+  && npm ci --omit=dev \
+  && npm cache clean --force \
+  && apt-get purge -y --auto-remove python3 make g++ \
   && rm -rf /var/lib/apt/lists/*
-
-COPY server/package.json server/package-lock.json* ./
-RUN npm ci
 
 COPY server/ ./
 COPY --from=webbuild /app/dist /app/dist
@@ -31,4 +33,6 @@ ENV BUGSTOW_PUBLIC_DIR=/app/dist
 VOLUME ["/data"]
 EXPOSE 8080
 
-CMD ["npx", "tsx", "src/index.ts"]
+# Node itself is the main process, so `docker stop` reaches the server and it
+# can close the database cleanly.
+CMD ["node", "--import", "tsx", "src/index.ts"]

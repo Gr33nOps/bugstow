@@ -20,12 +20,18 @@ export function useTeamData(signedIn: boolean) {
   const [members, setMembers] = useState<TeamMember[]>([])
   const [invites, setInvites] = useState<TeamInvite[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadingContent, setLoadingContent] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [screenshotUrls, setScreenshotUrls] = useState<Record<string, string>>({})
   const urlsRef = useRef<Record<string, string>>({})
   urlsRef.current = screenshotUrls
   const issuesRef = useRef<TeamIssue[]>([])
   issuesRef.current = issues
+  // Which workspace is on screen, and the newest request for it: an answer that
+  // arrives after switching (or after a newer one) must not replace the page.
+  const activeTeamRef = useRef(activeTeamId)
+  activeTeamRef.current = activeTeamId
+  const requestRef = useRef(0)
 
   const setActiveTeamId = useCallback((id: string | null) => {
     try {
@@ -73,12 +79,16 @@ export function useTeamData(signedIn: boolean) {
 
   // Load team contents when the active team changes.
   const refreshTeamData = useCallback(async (teamId: string) => {
+    if (activeTeamRef.current !== teamId) return // switched away already
+    const request = ++requestRef.current
     const [proj, iss, trash, mem] = await Promise.all([
       api.listProjects(teamId),
       api.listIssues(teamId),
       api.listTrash(teamId),
       api.listMembers(teamId),
     ])
+    if (request !== requestRef.current || activeTeamRef.current !== teamId) return
+    setError(null)
     setProjects(proj)
     setIssues(iss)
     setTrashIssues(trash)
@@ -96,11 +106,23 @@ export function useTeamData(signedIn: boolean) {
       return
     }
     let cancelled = false
-    refreshTeamData(activeTeamId).catch(err => {
-      if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load team data.')
-    })
+    // Never show one workspace's issues under another's name while loading.
+    setProjects([])
+    setIssues([])
+    setTrashIssues([])
+    setMembers([])
+    setInvites([])
+    setLoadingContent(true)
+    refreshTeamData(activeTeamId)
+      .catch(err => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load team data.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingContent(false)
+      })
     return () => {
       cancelled = true
+      setLoadingContent(false)
     }
   }, [signedIn, activeTeamId, refreshTeamData])
 
@@ -138,16 +160,25 @@ export function useTeamData(signedIn: boolean) {
   const createIssue = useCallback(
     async (
       data: { title: string; description: string; type: IssueType; customType?: string; projectId: string | null; assigneeId: string | null; priority?: IssuePriority; severity?: IssueSeverity | null; details?: IssueDetails },
-      screenshots: api.ScreenshotUpload[] = []
+      screenshots: api.ScreenshotUpload[] = [],
+      /** The issue was saved, but some of its screenshots were not. */
+      onScreenshotError?: (message: string) => void
     ) => {
       if (!activeTeamId) throw new Error('No team selected.')
       const issue = await api.createIssue(activeTeamId, data)
       if (screenshots.length > 0) {
-        const ids = await api.syncIssueScreenshots(issue.id, [], [], screenshots)
+        let ids: string[]
+        try {
+          ids = await api.syncIssueScreenshots(issue.id, [], [], screenshots)
+        } catch (err) {
+          // Failing here would invite a second try, and a second copy.
+          ids = err instanceof api.ScreenshotSyncError ? err.ids : []
+          onScreenshotError?.(err instanceof Error ? err.message : 'Could not add the screenshots.')
+        }
         issue.screenshot_count = ids.length
         issue.screenshot_ids = ids
       }
-      setIssues(prev => [issue, ...prev])
+      if (activeTeamRef.current === activeTeamId) setIssues(prev => [issue, ...prev.filter(i => i.id !== issue.id)])
       return issue
     },
     [activeTeamId]
@@ -168,10 +199,12 @@ export function useTeamData(signedIn: boolean) {
         projectId: string | null
         assigneeId: string | null
         fixReferences: string[]
-      }>
+      }>,
+      /** The version being edited, when that is older than the one in the list. */
+      baseVersion?: string
     ) => {
       // Send the version on screen so a teammate's newer save is never overwritten.
-      const expected = issuesRef.current.find(i => i.id === id)?.updated_at
+      const expected = baseVersion ?? issuesRef.current.find(i => i.id === id)?.updated_at
       const updated = await api.updateIssue(id, updates, expected)
       setIssues(prev => prev.map(i => (i.id === id ? { ...i, ...updated } : i)))
       return updated
@@ -188,7 +221,15 @@ export function useTeamData(signedIn: boolean) {
     async (id: string, keepIds: string[], additions: api.ScreenshotUpload[]) => {
       const issue = issuesRef.current.find(i => i.id === id)
       if (!issue) throw new Error('Issue not found.')
-      const finalIds = await api.syncIssueScreenshots(id, issue.screenshot_ids, keepIds, additions)
+      let finalIds: string[]
+      let failure: unknown = null
+      try {
+        finalIds = await api.syncIssueScreenshots(id, issue.screenshot_ids, keepIds, additions)
+      } catch (err) {
+        if (!(err instanceof api.ScreenshotSyncError)) throw err
+        failure = err
+        finalIds = err.ids // show what is really there
+      }
       const removed = issue.screenshot_ids.filter(sid => !finalIds.includes(sid))
       if (removed.length > 0) {
         setScreenshotUrls(prev => {
@@ -203,6 +244,7 @@ export function useTeamData(signedIn: boolean) {
       setIssues(prev => prev.map(item => item.id === id
         ? { ...item, screenshot_ids: finalIds, screenshot_count: finalIds.length }
         : item))
+      if (failure) throw failure
       return finalIds
     },
     [],
@@ -225,8 +267,21 @@ export function useTeamData(signedIn: boolean) {
   }, [])
   const bulkUpdate = useCallback(async (ids: string[], changes: Record<string, unknown>) => {
     if (!activeTeamId) throw new Error('No workspace selected.')
-    const count = await api.bulkUpdateIssues(activeTeamId, ids, changes)
-    await refreshTeamData(activeTeamId)
+    let count = 0
+    try {
+      // The server takes up to 200 issues at a time.
+      for (let i = 0; i < ids.length; i += 200) {
+        count += await api.bulkUpdateIssues(activeTeamId, ids.slice(i, i + 200), changes)
+      }
+    } catch (err) {
+      if (count > 0) {
+        await refreshTeamData(activeTeamId).catch(() => {})
+        throw new Error(`${count} of ${ids.length} issues were updated, then: ${err instanceof Error ? err.message : 'the update failed'}`)
+      }
+      throw err
+    }
+    // The change is saved; a failed refresh must not read as a failed update.
+    await refreshTeamData(activeTeamId).catch(() => setError('Saved, but the list could not be refreshed. Reload the page.'))
     return count
   }, [activeTeamId, refreshTeamData])
 
@@ -244,6 +299,7 @@ export function useTeamData(signedIn: boolean) {
     await api.deleteProject(id)
     setProjects(prev => prev.filter(p => p.id !== id))
     setIssues(prev => prev.map(i => (i.project_id === id ? { ...i, project_id: null, project_name: null } : i)))
+    setTrashIssues(prev => prev.map(i => (i.project_id === id ? { ...i, project_id: null, project_name: null } : i)))
   }, [])
 
   /** Moves a project out of the active workspace; it disappears here. */
@@ -252,6 +308,7 @@ export function useTeamData(signedIn: boolean) {
       const result = await api.moveProject(projectId, toTeamId)
       setProjects(prev => prev.filter(p => p.id !== projectId))
       setIssues(prev => prev.filter(i => i.project_id !== projectId))
+      setTrashIssues(prev => prev.filter(i => i.project_id !== projectId))
       return result
     },
     []
@@ -262,6 +319,7 @@ export function useTeamData(signedIn: boolean) {
       if (!activeTeamId) throw new Error('No team selected.')
       await api.inviteMember(activeTeamId, email, role)
       const mem = await api.listMembers(activeTeamId)
+      if (activeTeamRef.current !== activeTeamId) return
       setMembers(mem.members)
       setInvites(mem.invites)
     },
@@ -282,8 +340,11 @@ export function useTeamData(signedIn: boolean) {
       if (!activeTeamId) throw new Error('No team selected.')
       await api.removeMember(activeTeamId, userId)
       setMembers(prev => prev.filter(m => m.user_id !== userId))
+      setIssues(prev => prev.map(i => (i.assignee_id === userId ? { ...i, assignee_id: null, assignee_name: null, assignee_email: null } : i)))
+      await refreshTeams() // the people count, and whether you are still in it
+      await refreshTeamData(activeTeamId).catch(() => {})
     },
-    [activeTeamId]
+    [activeTeamId, refreshTeams, refreshTeamData]
   )
 
   const importGithub = useCallback(
@@ -319,7 +380,7 @@ export function useTeamData(signedIn: boolean) {
     trashIssues,
     members,
     invites,
-    loading,
+    loading: loading || loadingContent,
     error,
     screenshotUrls,
     loadScreenshotUrl,

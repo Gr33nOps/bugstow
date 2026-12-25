@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.9.4
+
+A review of the whole project: server, Local and Team, desktop launcher, installers, capture extension, and Docker.
+
+- Local: updating an issue no longer drops all but its first screenshot. Damaged or hand-edited backup files are checked and repaired before a restore.
+- Team: a save based on an older version is refused even if the list refreshed while you were editing, and the notice scrolls into view.
+- Team: a failed screenshot upload no longer leaves the form open to create a duplicate issue; retrying sends only the images that are missing.
+- Team: switching workspaces quickly never shows one workspace's issues under another's name. Removing someone asks first, cancels their unused invites, and unassigns their issues.
+- Invite links are given back when a sign-up fails. Activity shows names instead of internal ids.
+- Server backups run by the age of the newest backup, so restarts don't add extra copies, and a failed backup leaves no partial folder.
+- Pasted images go to the issue being edited; pasting text from a spreadsheet no longer attaches a picture of it. Copy buttons have a fallback on plain-HTTP servers.
+- Date filters use your local day, projects sort by name, and spelling fixes leave code and links alone.
+- `bugstow stop` and `bugstow status` work without a network. A failed update puts the previous version back.
+- The Docker image leaves out build tools and shuts the server down cleanly.
+- Updated dependencies with known vulnerabilities, and added regression tests.
+
 ## 2.9.3
 
 - Local and Team detail panels adapt to the available workspace width, keeping a readable single pane on narrow screens and balanced split panes on larger screens.

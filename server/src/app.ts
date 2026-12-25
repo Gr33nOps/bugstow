@@ -108,7 +108,17 @@ export async function createApp(): Promise<express.Express> {
   // Throttle auth endpoints to blunt credential stuffing.
   app.use(
     '/api/auth',
-    rateLimit({ windowMs: 15 * 60 * 1000, max: 200, standardHeaders: true, legacyHeaders: false })
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 200,
+      standardHeaders: true,
+      legacyHeaders: false,
+      // Reading your own session happens on every page load and window focus,
+      // and guesses nothing. Counting it could lock out a whole office that
+      // shares one address.
+      skip: req => req.method === 'GET' && req.path.replace(/\/+$/, '') === '/get-session',
+      message: { error: 'Too many requests. Wait 15 minutes and try again.' },
+    })
   )
   // Password guessing: at most 10 failed attempts per 15 minutes per client IP.
   // Successful sign-ins don't count, so normal use is never blocked.
@@ -163,6 +173,24 @@ export async function createApp(): Promise<express.Express> {
   }
 
   app.use((_req, res) => res.status(404).json({ error: 'Not found.' }))
+
+  // Errors as JSON, like every other answer, and without internals. Without
+  // this Express replies with an HTML page the frontend can't read.
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err)
+    const { status = 500, type } = (err ?? {}) as { status?: number; type?: string }
+    if (status === 413) {
+      const mb = Math.floor((config.maxUploadBytes / (1024 * 1024)) * 10) / 10
+      res.status(413).json({ error: `That is too large. Images can be up to ${mb} MB.` })
+    } else if (type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'The request is not valid JSON.' })
+    } else if (status >= 400 && status < 500) {
+      res.status(status).json({ error: 'Bad request.' })
+    } else {
+      console.error('Request error:', err)
+      res.status(500).json({ error: 'Request failed.' })
+    }
+  })
 
   return app
 }
