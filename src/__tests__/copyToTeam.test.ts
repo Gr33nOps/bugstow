@@ -64,7 +64,7 @@ describe('copying Local into a team workspace', () => {
 
   it('reuses projects with the same name, keeps status and GitHub links, skips GitHub issues already there', async () => {
     const r = await migrateBackupToTeam(local, 'team-1')
-    expect(r).toEqual({ projects: 1, issues: 2, screenshots: 1, alreadyThere: 1 })
+    expect(r).toEqual({ projects: 1, issues: 2, screenshots: 1, failedScreenshots: 0, alreadyThere: 1 })
 
     const created = calls.filter(c => c.method === 'POST' && c.path.startsWith('projects'))
     expect(created.map(c => c.body?.name)).toEqual(['PaperWarden'])

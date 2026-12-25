@@ -35,6 +35,14 @@ test('restarting keeps the same certificate', async () => {
   assert.equal((await ensureCert()).fingerprint256, (await ensureCert()).fingerprint256)
 })
 
+test('an IPv6 server address does not make a new certificate on every start', async () => {
+  const saved = config.baseURL
+  ;(config as { baseURL: string }).baseURL = 'https://[fd00::7]:8080'
+  const first = await ensureCert()
+  assert.equal((await ensureCert()).fingerprint256, first.fingerprint256)
+  ;(config as { baseURL: string }).baseURL = saved
+})
+
 test('a new server address produces a new certificate', async () => {
   const before = (await ensureCert()).fingerprint256
   ;(config as { baseURL: string }).baseURL = 'https://10.0.0.9:8080'
@@ -44,12 +52,18 @@ test('a new server address produces a new certificate', async () => {
 })
 
 test('a certificate you supply yourself is never replaced', async () => {
-  fs.rmSync(path.join(config.certsDir, 'generated-hosts.json'))
-  const own = fs.readFileSync(config.tlsCertPath, 'utf8')
+  // Put where BugsTow's own certificate was, leftover marker file included.
+  const selfsigned = (await import('selfsigned')).default
+  const mine = await selfsigned.generate([{ name: 'commonName', value: 'bugs.example.lan' }], { keySize: 2048, algorithm: 'sha256' })
+  fs.writeFileSync(path.join(config.certsDir, 'generated-hosts.json'), '["localhost"]')
+  fs.writeFileSync(config.tlsCertPath, mine.cert)
+  fs.writeFileSync(config.tlsKeyPath, mine.private)
+  const own = mine.cert
   ;(config as { baseURL: string }).baseURL = 'https://172.16.0.4:8080'
   const info = await ensureCert()
   assert.equal(info.generated, false)
   assert.equal(info.cert, own)
+  assert.equal(fs.readFileSync(config.tlsCertPath, 'utf8'), own)
 })
 
 

@@ -6,7 +6,7 @@ import { ensureCert, type CertInfo } from './tls.ts'
 import { ensureSetupToken } from './setup.ts'
 import { getMigrations } from 'better-auth/db/migration'
 import { authOptions } from './auth-options.ts'
-import { migrateAppSchema, userCount } from './db.ts'
+import { db, migrateAppSchema, userCount } from './db.ts'
 
 /** How clients reach this server, for honest startup warnings. */
 function connectionMode(): 'localhost' | 'lan-http' | 'lan-https' {
@@ -80,13 +80,44 @@ async function main() {
       console.log('\n  ┌─────────────────────────────────────────────────────────────')
       console.log('  │ First-time setup: no administrator exists yet.')
       console.log(`  │ Setup token: ${setupToken}`)
-      console.log('  │ Open the server in a browser, choose "My team" and enter this')
+      console.log('  │ Open the server in a browser, choose "Team" and enter this')
       console.log('  │ token to create the administrator. It works once, then expires.')
       console.log('  └─────────────────────────────────────────────────────────────\n')
     } else {
       console.log(`  Setup: complete. ${config.desktop ? 'Sign in' : 'Teammates can sign in'}.\n`)
     }
   }
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`\n  Port ${config.port} is already in use. Stop the other program, or set PORT to a free port.\n`)
+    } else if (err.code === 'EACCES') {
+      console.error(`\n  Not allowed to use port ${config.port}. Set PORT to one above 1024.\n`)
+    } else {
+      console.error('Server error:', err)
+    }
+    process.exit(1)
+  })
+
+  // Finish running requests and close the database cleanly (docker stop, Ctrl+C).
+  let stopping = false
+  const stop = () => {
+    if (stopping) return
+    stopping = true
+    const finish = () => {
+      try {
+        db.close()
+      } catch {
+        // already closed
+      }
+      process.exit(0)
+    }
+    server.close(finish)
+    server.closeIdleConnections()
+    setTimeout(finish, 5000).unref()
+  }
+  process.on('SIGTERM', stop)
+  process.on('SIGINT', stop)
+
   if (config.host) server.listen(config.port, config.host, onListening)
   else server.listen(config.port, onListening)
 }

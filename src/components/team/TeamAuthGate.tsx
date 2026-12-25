@@ -85,7 +85,8 @@ export function TeamAuthGate({
           setInvite({ teamName: j.teamName, invitedBy: j.invitedBy })
         })
         .catch(() => {
-          // offline: the join attempt itself will explain
+          // Couldn't check: still let them try, the join attempt itself will explain.
+          if (alive) setInvite({ teamName: 'the workspace', invitedBy: null })
         })
     }
     return () => {

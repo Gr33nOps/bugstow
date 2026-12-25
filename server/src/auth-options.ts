@@ -10,7 +10,7 @@ import {
 } from './db.ts'
 import { config } from './config.ts'
 import { SETUP_TOKEN_HEADER, verifySetupToken, clearSetupToken } from './setup.ts'
-import { INVITE_LINK_HEADER, claimInviteLink, completeClaimedInviteLink } from './inviteLinks.ts'
+import { INVITE_LINK_HEADER, claimInviteLink, completeClaimedInviteLink, releaseInviteLink } from './inviteLinks.ts'
 
 /**
  * Self-hosted better-auth instance backed by the shared SQLite database.
@@ -45,11 +45,18 @@ export const authOptions = {
     useSecureCookies: config.isProd && config.baseURL.startsWith('https://'),
   },
   hooks: {
-    // After a successful password change, lift the "must change password" flag
-    // set by an admin reset. Done server-side so it can't be skipped.
     after: createAuthMiddleware(async ctx => {
-      if (ctx.path !== '/change-password') return
       const returned = ctx.context.returned
+      // Creating the account failed after an invite link was reserved for it:
+      // free the link, so the person can try again. (No effect once it's used.)
+      if (ctx.path === '/sign-up/email' && returned instanceof Error) {
+        const login = (ctx.body as { email?: unknown } | undefined)?.email
+        if (typeof login === 'string') releaseInviteLink(ctx.headers?.get(INVITE_LINK_HEADER), login)
+        return
+      }
+      // After a successful password change, lift the "must change password" flag
+      // set by an admin reset. Done server-side so it can't be skipped.
+      if (ctx.path !== '/change-password') return
       if (!returned || returned instanceof Error) return
       const userId = ctx.context.session?.user?.id
       if (userId) setMustChangePassword(userId, false)

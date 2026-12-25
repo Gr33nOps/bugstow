@@ -26,7 +26,7 @@ export class IndexedDbIssueRepository implements IIssueRepository {
   }
 
   async bulkUpdate(ids: string[], changes: Partial<Pick<Issue, 'priority' | 'status' | 'projectId'>> & { trash?: boolean }): Promise<void> {
-    if (ids.length < 1 || ids.length > 200 || new Set(ids).size !== ids.length) throw new Error('Select 1 to 200 distinct issues')
+    if (ids.length < 1 || new Set(ids).size !== ids.length) throw new Error('Select one or more distinct issues')
     const db = await getDB()
     const tx = db.transaction('issues', 'readwrite')
     try {
@@ -52,10 +52,13 @@ export class IndexedDbIssueRepository implements IIssueRepository {
 
   async restore(id: string): Promise<Issue> {
     const db = await getDB()
-    const issue = await db.get('issues', id)
+    const tx = db.transaction('issues', 'readwrite')
+    const issue = await tx.store.get(id)
     if (!issue?.deletedAt) throw new Error('Issue is not in Trash')
-    const restored = { ...issue, deletedAt: undefined, updatedAt: new Date().toISOString() }
-    await db.put('issues', restored)
+    const { deletedAt: _deletedAt, ...rest } = issue
+    const restored = { ...normalizeIssueFields(rest), updatedAt: new Date().toISOString() }
+    await tx.store.put(restored)
+    await tx.done
     return restored
   }
   async getAll(): Promise<Issue[]> {
@@ -145,6 +148,7 @@ export class IndexedDbIssueRepository implements IIssueRepository {
         details: issueData.details || {},
         screenshotId: screenshotIds[0] || null,
         screenshotIds,
+        ...(issueData.fixReferences?.length ? { fixReferences: issueData.fixReferences } : {}),
         ...(issueData.githubUrl ? { githubUrl: issueData.githubUrl, githubNumber: issueData.githubNumber } : {}),
         createdAt: now,
         updatedAt: now
@@ -154,7 +158,10 @@ export class IndexedDbIssueRepository implements IIssueRepository {
       await tx.done
       return newIssue
     } catch (err) {
-      tx.abort()
+      // Already aborted when the browser itself failed the write (e.g. disk
+      // full); aborting again would hide that reason behind another error.
+      try { tx.abort() } catch { /* already closed */ }
+      await tx.done.catch(() => {})
       throw err
     }
   }
@@ -200,19 +207,20 @@ export class IndexedDbIssueRepository implements IIssueRepository {
     }
 
     const now = new Date().toISOString()
-    let screenshotId = existing.screenshotId
+    // Only the first screenshot is replaced or removed here; without a new
+    // value they all stay as they are.
+    let screenshotIds = existing.screenshotIds?.length
+      ? existing.screenshotIds
+      : existing.screenshotId ? [existing.screenshotId] : []
 
     // Handle screenshot changes
     if (newScreenshotBlob !== undefined) {
-      // If there was an existing screenshot, remove it
-      if (existing.screenshotId) {
-        await screenshotStore.delete(existing.screenshotId)
-      }
+      const [first, ...others] = screenshotIds
+      if (first) await screenshotStore.delete(first)
+      screenshotIds = others
 
-      if (newScreenshotBlob === null) {
-        screenshotId = null
-      } else {
-        screenshotId = generateUUID()
+      if (newScreenshotBlob !== null) {
+        const screenshotId = generateUUID()
         const screenshotRecord: Screenshot = {
           id: screenshotId,
           blob: newScreenshotBlob,
@@ -221,6 +229,7 @@ export class IndexedDbIssueRepository implements IIssueRepository {
           createdAt: now
         }
         await screenshotStore.put(screenshotRecord)
+        screenshotIds = [screenshotId, ...others]
       }
     }
 
@@ -228,8 +237,8 @@ export class IndexedDbIssueRepository implements IIssueRepository {
       ...normalizeIssueFields(existing),
       ...updates,
       title: updates.title !== undefined ? updates.title.trim() : existing.title,
-      screenshotId,
-      screenshotIds: screenshotId ? [screenshotId] : [],
+      screenshotId: screenshotIds[0] || null,
+      screenshotIds,
       updatedAt: now
     }
 
@@ -302,8 +311,10 @@ export class IndexedDbIssueRepository implements IIssueRepository {
 
   async delete(id: string): Promise<void> {
     const db = await getDB()
-    const issue = await db.get('issues', id)
-    if (issue && !issue.deletedAt) await db.put('issues', { ...issue, deletedAt: new Date().toISOString() })
+    const tx = db.transaction('issues', 'readwrite')
+    const issue = await tx.store.get(id)
+    if (issue && !issue.deletedAt) await tx.store.put({ ...issue, deletedAt: new Date().toISOString() })
+    await tx.done
   }
 
   async purge(id: string): Promise<void> {

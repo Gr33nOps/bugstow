@@ -48,6 +48,8 @@ export async function exportGithubIssues(
       }) as { number: number; html_url: string }
       if (!Number.isSafeInteger(created.number) || created.number < 1) throw new Error('Unexpected GitHub response. Check the repository before retrying.')
       createdUrl = `https://github.com/${repo}/issues/${created.number}`
+      // Keep GitHub's own capitalisation, so a later import recognises the issue.
+      if (typeof created.html_url === 'string' && created.html_url.toLowerCase() === createdUrl.toLowerCase()) createdUrl = created.html_url
       await saveLink(issue.id, createdUrl, created.number)
       result.exported++
       if (issue.status === 'fixed') {

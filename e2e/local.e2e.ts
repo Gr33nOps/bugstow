@@ -87,3 +87,34 @@ test('mobile issue form keeps advanced details and its save action reachable', a
   await expect(page.getByRole('heading', { name: 'Mobile form issue' })).toBeVisible()
   await expect(page.getByText('Tap the save button')).toBeVisible()
 })
+
+test('A screenshot pasted while editing joins that issue, and a status change keeps them all', async ({ page }) => {
+  const paste = () => page.evaluate(() => {
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), c => c.charCodeAt(0))
+    const data = new DataTransfer()
+    data.items.add(new File([bytes], 'shot.png', { type: 'image/png' }))
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  const screenshotCount = () => page.evaluate(() => new Promise(resolve => {
+    const open = indexedDB.open('bugstow_db')
+    open.onsuccess = () => {
+      const all = open.result.transaction('issues').objectStore('issues').getAll()
+      all.onsuccess = () => { open.result.close(); resolve(all.result.map(issue => [issue.status, issue.screenshotIds.length])) }
+    }
+  }))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Start with Local' }).click()
+  await expect(page.getByRole('button', { name: /New issue/ }).first()).toBeVisible()
+  await paste()
+  const dialog = page.getByRole('dialog', { name: 'New issue' })
+  await dialog.getByRole('textbox', { name: 'Title' }).fill('Two shots')
+  await dialog.getByRole('button', { name: 'Create issue' }).click()
+  await page.getByText('Two shots').first().click()
+  await page.getByRole('button', { name: /^Edit/ }).first().click()
+  await paste()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: /^Save/ }).first().click()
+  await expect.poll(screenshotCount).toEqual([['open', 2]])
+  await page.getByRole('combobox', { name: 'Issue status' }).selectOption('blocked')
+  await expect.poll(screenshotCount).toEqual([['blocked', 2]])
+})

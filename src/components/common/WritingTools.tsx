@@ -113,6 +113,8 @@ export function WritingTools({ value, kind, fieldName, onChange }: WritingToolsP
             const polished = await polishWriting(value, kind)
             if (polished) onChange(polished)
             setMessage(polished === value ? 'Spelling and grammar already look clear.' : `${fieldName} spelling and grammar fixed.`)
+          } catch {
+            setMessage('The spelling dictionary could not be loaded. Try again.')
           } finally {
             setFixing(false)
           }

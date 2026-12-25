@@ -43,3 +43,16 @@ describe('voice transcript insertion', () => {
     expect(appendSpeechTranscript('', 'new issue')).toBe('New issue')
   })
 })
+
+describe('text that must stay exactly as typed', () => {
+  it('leaves code blocks, inline code and links alone', async () => {
+    const block = '```js\nconst teh  = alot;;\nif (dont) run( )\n```'
+    const result = await polishWriting(`teh fix\n${block}\nsee \`dont  Touch\` here`, 'description')
+    expect(result).toContain(block)
+    expect(result).toContain('`dont  Touch`')
+    expect(result).toContain('The fix')
+  })
+  it('does not capitalize an address that starts a line', async () => {
+    expect(await polishWriting('https://example.com/teh', 'description')).toContain('https://example.com/teh')
+  })
+})

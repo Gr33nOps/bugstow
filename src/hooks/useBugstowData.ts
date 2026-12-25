@@ -203,6 +203,16 @@ export function useBugstowData() {
     try {
       const updated = await issueRepo.updateWithScreenshots(id, updates, options)
 
+      const removed = Object.keys(screenshotUrlsRef.current).filter(sid =>
+        (issues.find(i => i.id === id)?.screenshotIds || []).includes(sid) && !updated.screenshotIds?.includes(sid))
+      if (removed.length > 0) {
+        setScreenshotUrls(prev => {
+          const copy = { ...prev }
+          removed.forEach(sid => { if (copy[sid]) URL.revokeObjectURL(copy[sid]); delete copy[sid] })
+          return copy
+        })
+      }
+
       // Preload URLs for new screenshots
       if (options?.newScreenshots && options.newScreenshots.length > 0) {
         for (const sid of (updated.screenshotIds || [])) {
@@ -218,7 +228,7 @@ export function useBugstowData() {
       console.error('Failed to update issue screenshots:', err)
       throw new Error(`Failed to update issue screenshots: ${err instanceof Error ? err.message : String(err)}`)
     }
-  }, [issueRepo, loadScreenshotUrl])
+  }, [issueRepo, issues, loadScreenshotUrl])
 
   // Mark fixed
   const markFixed = useCallback(async (id: string): Promise<Issue> => {

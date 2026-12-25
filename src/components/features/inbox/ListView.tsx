@@ -95,7 +95,8 @@ export function ListView({
   const filteredIssues = useMemo(() => filterAndSortIssues(boardView && boardIssues ? boardIssues : issues, {
     query: search, type: typeFilter, project: projectFilter, status: statusFilter,
     priority: priorityFilter, severity: severityFilter, sort, direction, createdFrom, createdTo, updatedFrom, updatedTo,
-  }), [boardView, boardIssues, issues, search, typeFilter, projectFilter, statusFilter, priorityFilter, severityFilter, sort, direction, createdFrom, createdTo, updatedFrom, updatedTo])
+    projectNames: Object.fromEntries(projects.map(project => [project.id, project.name])),
+  }), [projects, boardView, boardIssues, issues, search, typeFilter, projectFilter, statusFilter, priorityFilter, severityFilter, sort, direction, createdFrom, createdTo, updatedFrom, updatedTo])
 
   useEffect(() => {
     const visible = new Set(filteredIssues.map(issue => issue.id))
@@ -121,7 +122,7 @@ export function ListView({
             {boardView && boardIssues ? boardIssues.length : issues.length}
           </span>
         </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-3"><p className="page-description">{subtitle}</p><ViewSwitcher board={boardView} onChange={setBoardView} /></div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3"><p className="page-description">{subtitle}</p><ViewSwitcher board={boardView} onChange={value => { setBoardView(value); if (!value && statusFilter === 'fixed') setStatusFilter('all') }} /></div>
       </div>
       <div className="flex flex-wrap items-center gap-2 px-5 sm:px-7 pb-5 border-b border-slate-200 dark:border-slate-800">
         <div className="relative flex-1 min-w-40">

@@ -111,7 +111,7 @@ fs.writeFileSync(
     '             docker load -i bugstow-image.tar',
     '             docker compose -f docker-compose.offline.yml up -d',
     '             docker compose -f docker-compose.offline.yml logs bugstow   (shows the setup token)',
-    '             then open the server address, choose "My team" and enter the token.',
+    '             then open the server address, choose "Team" and enter the token.',
     '3. Personal: cd personal && node serve-personal.mjs   (open http://localhost:8000)',
     '',
     'Full instructions: RELEASE_OFFLINE.md. Manual release checks: RELEASE_CHECKLIST.md.',

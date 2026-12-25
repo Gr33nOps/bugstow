@@ -49,7 +49,7 @@ export default defineConfig({
     },
   },
   server: {
-    host: '0.0.0.0',
+    host: process.env.BUGSTOW_DEV_HOST || 'localhost', // BUGSTOW_DEV_HOST=0.0.0.0 to open it from another device
     port: parseInt(process.env.PORT || '8443'),
     // In development, proxy API + auth calls to a locally running team server
     // so the team UI can be exercised end-to-end. Set BUGSTOW_SERVER to override.
@@ -61,7 +61,7 @@ export default defineConfig({
     },
   },
   preview: {
-    host: '0.0.0.0',
+    host: process.env.BUGSTOW_DEV_HOST || 'localhost', // BUGSTOW_DEV_HOST=0.0.0.0 to open it from another device
     port: parseInt(process.env.PORT || '8443'),
   },
 })

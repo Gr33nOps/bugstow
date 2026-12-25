@@ -40,6 +40,8 @@ interface SettingsViewProps {
   onSetTheme: (theme: Theme) => void
   onClearAllData: () => Promise<void>
   onRestoreBackup: (data: BackupData) => Promise<void>
+  /** The backup date was saved; the reminder can go. */
+  onBackupDownloaded?: () => void
   onToast: (msg: string, type?: "success" | "error" | "info") => void
   onOpenKeyboardShortcuts: () => void
   onOpenAbout: () => void
@@ -55,6 +57,7 @@ export function SettingsView({
   onSetTheme,
   onClearAllData,
   onRestoreBackup,
+  onBackupDownloaded,
   onToast,
   onOpenKeyboardShortcuts,
   onOpenAbout,
@@ -420,6 +423,7 @@ export function SettingsView({
           onClose={() => setShowExportModal(false)}
           onExportDone={(filename) => {
             setShowExportModal(false)
+            onBackupDownloaded?.()
             onToast(`Backup saved: ${filename}`)
           }}
           onError={(err) => onToast(err, "error")}
@@ -443,9 +447,8 @@ export function SettingsView({
       {showClearConfirm && (
         <ClearDataModal
           onConfirm={async () => {
+            await onClearAllData() // confirms it with a message
             setShowClearConfirm(false)
-            // onClearAllData confirms it.
-            await onClearAllData()
           }}
           onClose={() => setShowClearConfirm(false)}
         />
@@ -508,7 +511,7 @@ function ExportBackupModal({
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Download backup" className="fixed inset-0 z-[120] flex items-center justify-center p-4 select-none">
       <div
         className="absolute inset-0 bg-black/45 dark:bg-black/70 backdrop-blur-xs"
-        onClick={onClose}
+        onClick={() => { if (!isExporting) onClose() }}
       />
       <form
         onSubmit={handleExport}
@@ -671,20 +674,21 @@ function ImportBackupModal({
     setError(null)
     setValidatedData(null)
     setValidationSummary(null)
+    setFileContent(null)
+    setIsEncrypted(false)
 
     const reader = new FileReader()
     reader.onload = (e) => {
       try {
         const text = e.target?.result as string
         const parsed = JSON.parse(text)
-        setFileContent(parsed)
-
         const check = validateBackupStructure(parsed)
         if (!check.isValid) {
           setError(check.error || "Invalid backup file format.")
           return
         }
 
+        setFileContent(parsed)
         if (check.isEncrypted) {
           setIsEncrypted(true)
         } else if (check.data && check.summary) {
@@ -747,7 +751,7 @@ function ImportBackupModal({
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Restore backup" className="fixed inset-0 z-[120] flex items-center justify-center p-4 select-none">
       <div
         className="absolute inset-0 bg-black/45 dark:bg-black/70 backdrop-blur-xs"
-        onClick={onClose}
+        onClick={() => { if (!isProcessing) onClose() }}
       />
       <div className="dialog-surface relative bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200/80 dark:border-slate-800 w-full max-w-md p-6 sm:p-7 flex flex-col gap-4 animate-in zoom-in-95 duration-150 text-slate-900 dark:text-slate-100">
         <div className="flex items-center justify-between">
@@ -901,6 +905,7 @@ function ClearDataModal({
 }) {
   const [typed, setTyped] = useState("")
   const [isClearing, setIsClearing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const dialogRef = useDialogFocus(onClose, !isClearing)
 
   const isMatch = typed.trim().toLowerCase() === "delete"
@@ -909,7 +914,7 @@ function ClearDataModal({
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Clear all local data" className="fixed inset-0 z-[120] flex items-center justify-center p-4 select-none">
       <div
         className="absolute inset-0 bg-black/45 dark:bg-black/70 backdrop-blur-xs"
-        onClick={onClose}
+        onClick={() => { if (!isClearing) onClose() }}
       />
       <div className="dialog-surface relative bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200/80 dark:border-slate-800 w-full max-w-sm p-6 sm:p-7 animate-in zoom-in-95 duration-150 text-slate-900 dark:text-slate-100">
         <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">
@@ -939,6 +944,7 @@ function ClearDataModal({
           />
         </div>
 
+        {error && <p role="alert" className="mb-4 text-xs text-red-600 dark:text-red-400">{error}</p>}
         <div className="flex gap-2.5 justify-end">
           <button
             type="button"
@@ -953,7 +959,15 @@ function ClearDataModal({
             disabled={!isMatch || isClearing}
             onClick={async () => {
               setIsClearing(true)
-              await onConfirm()
+              setError(null)
+              try {
+                await onConfirm()
+              } catch (err) {
+                console.error("Clearing failed:", err)
+                setError("Could not clear the data. Nothing was deleted. Please try again.")
+              } finally {
+                setIsClearing(false)
+              }
             }}
             className="px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-40 transition-colors shadow-sm"
           >

@@ -16,6 +16,8 @@ async function spellChecker(): Promise<SpellChecker> {
       const TypoConstructor = typoModule.default
       return new TypoConstructor('en_US', affModule.default, dicModule.default)
     })
+    // Couldn't be loaded (offline, say): try again next time.
+    spellCheckerPromise.catch(() => { spellCheckerPromise = undefined })
   }
   return spellCheckerPromise
 }
@@ -132,12 +134,13 @@ function correctWord(word: string, checker: SpellChecker): string {
   return distance <= limit ? preserveCase(word, suggestion) : word
 }
 
+// Code, URLs, email addresses, file paths and technical identifiers are left verbatim.
+const VERBATIM = /```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/\S+|www\.\S+|\b\S+@\S+\b|\b[A-Za-z]:\\\S+|\b\S+[\/_]\S+\b/g
+// Private-use characters stand in for the verbatim parts while the rest is edited.
+const MARK = /\uE000(\d+)\uE001/g
+
 function fixSpelling(value: string, checker: SpellChecker): string {
-  // URLs, email addresses, inline code, file paths, and technical identifiers are left verbatim.
-  return value
-    .split(/(`[^`]*`|https?:\/\/\S+|www\.\S+|\b\S+@\S+\b|\b[A-Za-z]:\\\S+|\b\S+[\/_]\S+\b)/g)
-    .map((part, index) => index % 2 === 1 ? part : part.replace(/\b[A-Za-z][A-Za-z']{2,}\b/g, word => correctWord(word, checker)))
-    .join('')
+  return value.replace(/\b[A-Za-z][A-Za-z']{2,}\b/g, word => correctWord(word, checker))
 }
 
 function capitalizeSentences(value: string): string {
@@ -152,8 +155,11 @@ function capitalizeSentences(value: string): string {
  */
 export async function polishWriting(input: string, kind: WritingKind): Promise<string> {
   if (!input.trim()) return ''
+  const verbatim: string[] = []
   let output = input
     .replace(/\r\n/g, '\n')
+    .replace(/[\uE000\uE001]/g, '')
+    .replace(VERBATIM, part => `\uE000${verbatim.push(part) - 1}\uE001`)
     .split('\n')
     .map(line => line.trim().replace(/[ \t]{2,}/g, ' '))
     .join('\n')
@@ -176,7 +182,7 @@ export async function polishWriting(input: string, kind: WritingKind): Promise<s
     output = output.replace(/[.]+$/, '')
   }
 
-  return output.trim()
+  return output.replace(MARK, (_all, index: string) => verbatim[Number(index)]).trim()
 }
 
 export function normalizeCustomBadge(input: string): string {

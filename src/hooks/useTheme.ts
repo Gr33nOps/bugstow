@@ -5,7 +5,8 @@ export type Theme = 'light' | 'dark' | 'system'
 export function useTheme() {
   const [theme, setThemeState] = useState<Theme>(() => {
     if (typeof window === 'undefined') return 'system'
-    const stored = localStorage.getItem('bugstow_theme') as Theme | null
+    let stored: string | null = null
+    try { stored = localStorage.getItem('bugstow_theme') } catch { /* storage blocked: follow the system */ }
     if (stored === 'light' || stored === 'dark' || stored === 'system') {
       return stored
     }
@@ -30,7 +31,7 @@ export function useTheme() {
 
   const setTheme = useCallback((newTheme: Theme) => {
     setThemeState(newTheme)
-    localStorage.setItem('bugstow_theme', newTheme)
+    try { localStorage.setItem('bugstow_theme', newTheme) } catch { /* applies to this visit only */ }
     applyTheme(newTheme)
   }, [applyTheme])
 

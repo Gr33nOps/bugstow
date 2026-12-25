@@ -6,21 +6,24 @@ function validOrigin(value) {
 }
 
 async function waitForTab(tabId, origin) {
-  const current = await chrome.tabs.get(tabId)
-  if (current.status === 'complete') {
-    if (!current.url?.startsWith(origin + '/')) throw new Error('BugsTow redirected to another address.')
-    return current
-  }
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { chrome.tabs.onUpdated.removeListener(updated); reject(new Error('BugsTow did not open in time.')) }, 20000)
-    function updated(id, info, tab) {
-      if (id !== tabId || info.status !== 'complete') return
+    function finish(tab) {
       clearTimeout(timer)
       chrome.tabs.onUpdated.removeListener(updated)
       if (!tab.url?.startsWith(origin + '/')) reject(new Error('BugsTow redirected to another address.'))
       else resolve(tab)
     }
+    function updated(id, info, tab) {
+      if (id === tabId && info.status === 'complete') finish(tab)
+    }
+    // Listen first, then check: a page that finishes in between is not missed.
     chrome.tabs.onUpdated.addListener(updated)
+    chrome.tabs.get(tabId).then(tab => { if (tab.status === 'complete') finish(tab) }, error => {
+      clearTimeout(timer)
+      chrome.tabs.onUpdated.removeListener(updated)
+      reject(error)
+    })
   })
 }
 

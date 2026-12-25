@@ -1,4 +1,5 @@
 import type { Issue, Project } from '../types'
+import { copyText } from '../lib/clipboard'
 
 function escapeHtml(value: string): string {
   return value
@@ -129,26 +130,7 @@ export async function convertBlobToPng(blob: Blob): Promise<Blob> {
  * Copies plain text prompt to clipboard
  */
 export async function copyPromptToClipboard(issue: Issue, project?: Project | null): Promise<boolean> {
-  const prompt = generateIssuePrompt(issue, project)
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(prompt)
-      return true
-    }
-    // Fallback for non-secure contexts or older browsers
-    const textarea = document.createElement('textarea')
-    textarea.value = prompt
-    textarea.style.position = 'fixed'
-    textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.select()
-    const success = document.execCommand('copy')
-    document.body.removeChild(textarea)
-    return success
-  } catch (err) {
-    console.error('Failed to copy prompt to clipboard:', err)
-    return false
-  }
+  return copyText(generateIssuePrompt(issue, project))
 }
 
 /**
@@ -191,21 +173,7 @@ export async function copyTextAndImageToClipboard(
 ): Promise<{ textCopied: boolean; imageCopied: boolean }> {
 
   if (!screenshotBlob) {
-    let textSuccess = false
-    try {
-      await navigator.clipboard.writeText(prompt)
-      textSuccess = true
-    } catch {
-      const textarea = document.createElement('textarea')
-      textarea.value = prompt
-      textarea.style.position = 'fixed'
-      textarea.style.opacity = '0'
-      document.body.appendChild(textarea)
-      textarea.select()
-      textSuccess = document.execCommand('copy')
-      textarea.remove()
-    }
-    return { textCopied: textSuccess, imageCopied: false }
+    return { textCopied: await copyText(prompt), imageCopied: false }
   }
 
   try {
@@ -232,13 +200,6 @@ export async function copyTextAndImageToClipboard(
     console.warn('Failed to prepare combined clipboard payload:', err)
   }
 
-  // Fallback: copy text directly
-  let textCopied = false
-  try {
-    await navigator.clipboard.writeText(prompt)
-    textCopied = true
-  } catch {
-    // The caller can explain that the browser blocked clipboard access.
-  }
-  return { textCopied, imageCopied: false }
+  // Fallback: copy text directly. The caller explains if that is blocked too.
+  return { textCopied: await copyText(prompt), imageCopied: false }
 }

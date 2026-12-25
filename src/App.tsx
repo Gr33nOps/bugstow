@@ -32,6 +32,7 @@ import { TrashView } from './components/common/TrashView'
 
 import { captureScreenshotFile, type ExtensionCaptureDraft } from './lib/extensionCapture'
 import { exportGithubIssues } from '../server/src/githubExport'
+import { isDialogOpen } from './lib/pasteImages'
 import { detectTeamServer } from './lib/teamServer'
 import { isDesktopEdition } from './lib/teamServer'
 import { Shield, X, Download } from 'lucide-react'
@@ -91,7 +92,7 @@ export default function App({
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null)
   const [projectFilterId, setProjectFilterId] = useState<string | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    return localStorage.getItem('bugstow_sidebar_collapsed') === 'true'
+    try { return localStorage.getItem('bugstow_sidebar_collapsed') === 'true' } catch { return false }
   })
 
   // Global Search & Type Filters (shared across AppHeader & ListView)
@@ -129,10 +130,27 @@ export default function App({
     }, 3500)
   }, [])
 
+  /** Run a change and say so when it fails, instead of failing silently. */
+  const attempt = async (action: () => Promise<void>, failure: string) => {
+    try {
+      await action()
+    } catch (err) {
+      console.error(failure, err)
+      showToast(failure, 'error')
+    }
+  }
+
+  // Forget the pasted image and captured page too, or the next issue starts with them.
+  const closeNewIssue = () => {
+    setShowNewIssueModal(false)
+    setInitialPastedFile(null)
+    setInitialCapture(null)
+  }
+
   const handleToggleSidebar = () => {
     setSidebarCollapsed(prev => {
       const next = !prev
-      localStorage.setItem('bugstow_sidebar_collapsed', String(next))
+      try { localStorage.setItem('bugstow_sidebar_collapsed', String(next)) } catch { /* this visit only */ }
       return next
     })
   }
@@ -168,7 +186,7 @@ export default function App({
       // ⌘K or Ctrl+K: New Issue
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        setShowNewIssueModal(true)
+        if (!isDialogOpen()) setShowNewIssueModal(true)
         return
       }
 
@@ -180,7 +198,7 @@ export default function App({
       }
 
       // / : Focus global search if not already typing
-      if (e.key === '/' && !isInput) {
+      if (e.key === '/' && !isInput && !isDialogOpen()) {
         e.preventDefault()
         const searchInput = document.querySelector('input[placeholder*="Search"]') as HTMLInputElement
         if (searchInput) {
@@ -191,7 +209,7 @@ export default function App({
       }
 
       // ? : Show keyboard shortcuts if not typing
-      if (e.key === '?' && !isInput && !e.metaKey && !e.ctrlKey) {
+      if (e.key === '?' && !isInput && !e.metaKey && !e.ctrlKey && (showKeyboardShortcuts || !isDialogOpen())) {
         e.preventDefault()
         setShowKeyboardShortcuts(prev => !prev)
         return
@@ -206,7 +224,7 @@ export default function App({
           return
         }
         if (showNewIssueModal) {
-          setShowNewIssueModal(false)
+          closeNewIssue()
           return
         }
         if (showQuickProjectModal) {
@@ -239,6 +257,8 @@ export default function App({
   // Global clipboard paste listener (when modal is not already open)
   useEffect(() => {
     const handleGlobalPaste = (e: ClipboardEvent) => {
+      // An open dialog or an issue being edited takes the image itself.
+      if (e.defaultPrevented || isDialogOpen()) return
       const target = e.target as HTMLElement
       if (
         target &&
@@ -299,8 +319,7 @@ export default function App({
         additionalBlobs
       )
       showToast('Issue created')
-      setShowNewIssueModal(false)
-      setInitialPastedFile(null)
+      closeNewIssue()
       setCurrentTab('inbox')
       setSelectedIssueId(newIssue.id)
     } catch (err) {
@@ -323,13 +342,15 @@ export default function App({
 
   // Handle Toggle Fixed / Reopen
   const handleToggleFixed = async (issue: Issue) => {
-    if (issue.status !== 'fixed') {
-      await markFixed(issue.id)
-      showToast('Marked as fixed')
-    } else {
-      await reopenIssue(issue.id)
-      showToast('Issue reopened')
-    }
+    await attempt(async () => {
+      if (issue.status !== 'fixed') {
+        await markFixed(issue.id)
+        showToast('Marked as fixed')
+      } else {
+        await reopenIssue(issue.id)
+        showToast('Issue reopened')
+      }
+    }, 'Could not change the status. Please try again.')
   }
 
   // Handle Delete Request
@@ -339,14 +360,14 @@ export default function App({
       message: `Move "${issue.title}" to Trash? You can restore it later.`,
       confirmLabel: 'Delete',
       isDestructive: true,
-      onConfirm: async () => {
+      onConfirm: () => attempt(async () => {
+        setConfirmDialog(null)
         await deleteIssue(issue.id)
         if (selectedIssueId === issue.id) {
           setSelectedIssueId(null)
         }
-        setConfirmDialog(null)
-        showToast('Issue moved to Trash', 'success', () => { void restoreIssue(issue.id).then(() => showToast('Issue restored')) })
-      },
+        showToast('Issue moved to Trash', 'success', () => { void attempt(async () => { await restoreIssue(issue.id); showToast('Issue restored') }, 'Could not restore the issue. Open Trash to try again.') })
+      }, 'Could not delete the issue. Please try again.'),
       onCancel: () => setConfirmDialog(null),
     })
   }
@@ -365,25 +386,26 @@ export default function App({
       }`,
       confirmLabel: 'Delete Project',
       isDestructive: true,
-      onConfirm: async () => {
+      onConfirm: () => attempt(async () => {
+        setConfirmDialog(null)
         await deleteProject(project.id)
         if (projectFilterId === project.id) {
           setProjectFilterId(null)
         }
-        setConfirmDialog(null)
         showToast('Project deleted. Associated issues were preserved.')
-      },
+      }, 'Could not delete the project. Please try again.'),
       onCancel: () => setConfirmDialog(null),
     })
   }
 
   // Calculate if backup reminder is due
   const shouldShowBackupReminder = useMemo(() => {
-    if (!settings || !settings.backupReminderDismissedAt) return issues.length >= 5
-    const dismissed = new Date(settings.backupReminderDismissedAt).getTime()
-    const now = Date.now()
-    const sevenDays = 7 * 24 * 60 * 60 * 1000
-    return now - dismissed > sevenDays && issues.length >= 5
+    if (!settings || issues.length < 5) return false
+    // A week after the last backup, or after the reminder was dismissed.
+    const latest = Math.max(
+      ...[settings.lastBackupExportAt, settings.backupReminderDismissedAt].map(date => (date && Date.parse(date)) || 0)
+    )
+    return Date.now() - latest > 7 * 24 * 60 * 60 * 1000
   }, [settings, issues.length])
 
   // Render main tab content
@@ -486,6 +508,7 @@ export default function App({
               setProjectFilterId(null)
               showToast('Local data deleted from this browser')
             }}
+            onBackupDownloaded={() => { void refreshData() }}
             onRestoreBackup={async data => {
               await restoreBackup(data)
               setSelectedIssueId(null)
@@ -758,11 +781,7 @@ export default function App({
           initialTitle={initialCapture?.title}
           initialDescription={initialCapture?.description}
           onSave={handleSaveNewIssue}
-          onClose={() => {
-            setShowNewIssueModal(false)
-            setInitialPastedFile(null)
-            setInitialCapture(null)
-          }}
+          onClose={closeNewIssue}
         />
       )}
 

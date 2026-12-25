@@ -12,10 +12,10 @@ process.env.BUGSTOW_AUTH_SECRET = 'test-secret-abcdefghijklmnop'
 process.env.BUGSTOW_BACKUP_EXTERNAL_DIR = external
 process.env.BUGSTOW_BACKUP_EXTERNAL_RETENTION = '2'
 
-const { config } = await import('./config.ts')
+const { config, numberEnv } = await import('./config.ts')
 const { db, migrateAppSchema } = await import('./db.ts')
 const { saveScreenshot } = await import('./storage.ts')
-const { runBackup, listBackups, listExternalBackups, verifyBackup, getExternalBackupStatus, EXTERNAL_MARKER } =
+const { runBackup, listBackups, listExternalBackups, verifyBackup, getExternalBackupStatus, backupDue, EXTERNAL_MARKER } =
   await import('./backup.ts')
 const Database = (await import('better-sqlite3')).default
 
@@ -108,4 +108,51 @@ test('verification catches an incomplete backup', () => {
   fs.cpSync(path.join(external, status.lastBackup!), copy, { recursive: true })
   fs.rmSync(path.join(copy, 'screenshots', shot.storagePath))
   assert.throws(() => verifyBackup(copy), /screenshots mismatch/)
+})
+
+test('rotation only ever deletes folders BugsTow made', async () => {
+  const mine = path.join(external, 'my-own-folder')
+  fs.mkdirSync(mine)
+  fs.writeFileSync(path.join(mine, 'manifest.json'), '{}')
+  await runBackup()
+  await runBackup()
+  assert.ok(fs.existsSync(mine), 'a personal folder that has a manifest.json survives')
+  assert.equal(listExternalBackups().includes('my-own-folder'), false)
+})
+
+test('a failed backup leaves no half-written folder', async () => {
+  const before = fs.readdirSync(config.backupsDir).sort()
+  const real = db.backup
+  // The disk fills up half-way through copying the database.
+  ;(db as { backup: unknown }).backup = async (dest: string) => {
+    fs.writeFileSync(dest, 'partial')
+    throw new Error('disk full')
+  }
+  try {
+    await assert.rejects(runBackup(), /disk full/)
+  } finally {
+    ;(db as { backup: unknown }).backup = real
+  }
+  assert.deepEqual(fs.readdirSync(config.backupsDir).sort(), before)
+})
+
+test('a backup is due by the age of the newest one, not by restarts', () => {
+  const day = 86_400_000
+  const at = Date.parse('2026-05-02T12:00:00.000Z')
+  assert.equal(backupDue([], day, at), true)
+  assert.equal(backupDue(['2026-05-02T11-59-00-000Z'], day, at), false)
+  assert.equal(backupDue(['2026-04-01T00-00-00-000Z', '2026-05-01T11-59-00-000Z'], day, at), true)
+  assert.equal(backupDue(['2030-01-01T00-00-00-000Z'], day, at), true, 'clock was set back')
+})
+
+test('unusable number settings fall back to safe defaults', () => {
+  const read = (value: string) => {
+    process.env.BUGSTOW_TEST_NUMBER = value
+    return numberEnv('BUGSTOW_TEST_NUMBER', 24, 0.25, 8784, false)
+  }
+  assert.equal(read('daily'), 24)
+  assert.equal(read('0'), 24)
+  assert.equal(read('1e9'), 24)
+  assert.equal(read(' 12.5 '), 12.5)
+  assert.equal(read(''), 24)
 })

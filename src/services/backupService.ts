@@ -6,6 +6,9 @@ import { IndexedDbSettingsRepository } from '../repositories/indexedDbRepositori
 import { APP_VERSION } from '../version'
 
 const PBKDF2_ITERATIONS = 100_000
+/** More than any sane backup uses; stops a crafted file from freezing the page. */
+const MAX_PBKDF2_ITERATIONS = 10_000_000
+const ISSUE_TYPES = ['bug', 'uiux', 'idea']
 
 // ── Binary & Base64 Helpers ──────────────────────────────────────────────
 
@@ -45,11 +48,11 @@ export async function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 export function dataUrlToBlob(dataUrl: string): Blob {
-  const match = dataUrl.match(/^data:([^;]+);base64,(.*)$/)
+  const match = dataUrl.match(/^data:([^;,]*)(?:;[^,]*)?;base64,(.*)$/s)
   if (!match) {
     throw new Error('Invalid data URL format')
   }
-  const mimeType = match[1]
+  const mimeType = match[1] || 'application/octet-stream'
   const base64 = match[2]
   const buffer = base64ToArrayBuffer(base64)
   return new Blob([buffer], { type: mimeType })
@@ -57,11 +60,11 @@ export function dataUrlToBlob(dataUrl: string): Blob {
 
 // ── Web Crypto API PBKDF2 + AES-GCM ──────────────────────────────────────
 
-async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveKey(passphrase: string, salt: Uint8Array, iterations = PBKDF2_ITERATIONS): Promise<CryptoKey> {
   const enc = new TextEncoder()
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
-    enc.encode(passphrase),
+    enc.encode(passphrase.trim()), // spaces around it are never part of the passphrase
     { name: 'PBKDF2' },
     false,
     ['deriveKey']
@@ -71,7 +74,7 @@ async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKe
     {
       name: 'PBKDF2',
       salt: salt as unknown as BufferSource,
-      iterations: PBKDF2_ITERATIONS,
+      iterations,
       hash: 'SHA-256',
     },
     keyMaterial,
@@ -116,7 +119,7 @@ export async function decryptBackup(payload: EncryptedBackupPayload, passphrase:
     const iv = new Uint8Array(base64ToArrayBuffer(payload.iv))
     const ciphertext = base64ToArrayBuffer(payload.ciphertext)
 
-    const key = await deriveKey(passphrase, salt)
+    const key = await deriveKey(passphrase, salt, payload.iterations ?? PBKDF2_ITERATIONS)
 
     const decryptedBuffer = await crypto.subtle.decrypt(
       {
@@ -234,7 +237,9 @@ export function validateBackupStructure(parsed: unknown): BackupValidationResult
       obj.algorithm !== 'AES-GCM' ||
       typeof obj.salt !== 'string' ||
       typeof obj.iv !== 'string' ||
-      typeof obj.ciphertext !== 'string'
+      typeof obj.ciphertext !== 'string' ||
+      obj.iterations !== undefined &&
+        !(Number.isInteger(obj.iterations) && Number(obj.iterations) > 0 && Number(obj.iterations) <= MAX_PBKDF2_ITERATIONS)
     ) {
       return { isValid: false, isEncrypted: true, error: 'Malformed encrypted backup envelope.' }
     }
@@ -251,20 +256,24 @@ export function validateBackupStructure(parsed: unknown): BackupValidationResult
   }
 
   // Validate items
+  if ([...obj.projects, ...obj.issues, ...obj.screenshots].some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+    return { isValid: false, isEncrypted: false, error: 'Backup contains entries that are not records.' }
+  }
+  const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0
   for (const p of obj.projects as Array<Record<string, unknown>>) {
-    if (!p.id || !p.name || typeof p.name !== 'string') {
+    if (!text(p.id) || !text(p.name)) {
       return { isValid: false, isEncrypted: false, error: 'One or more projects are malformed.' }
     }
   }
 
   for (const i of obj.issues as Array<Record<string, unknown>>) {
-    if (!i.id || !i.title || !i.type || !i.status) {
+    if (!text(i.id) || !text(i.title) || !text(i.type) || !text(i.status)) {
       return { isValid: false, isEncrypted: false, error: 'One or more issues are malformed.' }
     }
   }
 
   for (const s of obj.screenshots as Array<Record<string, unknown>>) {
-    if (!s.id || !s.dataUrl || typeof s.dataUrl !== 'string') {
+    if (!text(s.id) || !text(s.dataUrl) || !/^data:[^;,]*;base64,/.test(s.dataUrl)) {
       return { isValid: false, isEncrypted: false, error: 'One or more screenshots are malformed.' }
     }
   }
@@ -284,17 +293,48 @@ export function validateBackupStructure(parsed: unknown): BackupValidationResult
   }
 }
 
+/** A stored date, or now when it is missing or unreadable. */
+function cleanDate(value: unknown): string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : new Date().toISOString()
+}
+
+/** Fill in what a hand-edited or older file may lack, so every view can show it. */
+function cleanProject(project: Project): Project {
+  return {
+    ...project,
+    color: /^#[0-9a-f]{3,8}$/i.test(project.color || '') ? project.color : '#5B50F6',
+    createdAt: cleanDate(project.createdAt),
+    updatedAt: cleanDate(project.updatedAt),
+  }
+}
+function cleanIssue(issue: Issue, projectIds: Set<string>): Issue {
+  return {
+    ...normalizeIssueFields(issue),
+    description: typeof issue.description === 'string' ? issue.description : '',
+    type: ISSUE_TYPES.includes(issue.type) ? issue.type : 'bug',
+    projectId: issue.projectId && projectIds.has(issue.projectId) ? issue.projectId : null,
+    createdAt: cleanDate(issue.createdAt),
+    updatedAt: cleanDate(issue.updatedAt),
+  }
+}
+
 export async function restoreBackupData(backupData: BackupData): Promise<void> {
   const db = await getDB()
 
   // Convert screenshot data URLs back to Blobs before the transaction
-  const screenshotsToRestore: Screenshot[] = backupData.screenshots.map(s => ({
-    id: s.id,
-    blob: dataUrlToBlob(s.dataUrl),
-    mimeType: s.mimeType,
-    filename: s.filename,
-    createdAt: s.createdAt,
-  }))
+  const screenshotsToRestore: Screenshot[] = backupData.screenshots.map(s => {
+    const blob = dataUrlToBlob(s.dataUrl)
+    // Screenshots are images; never keep another type from an edited file.
+    const mimeType = blob.type.startsWith('image/') ? blob.type : 'image/png'
+    return {
+      id: s.id,
+      blob: blob.type === mimeType ? blob : new Blob([blob], { type: mimeType }),
+      mimeType,
+      filename: s.filename,
+      createdAt: cleanDate(s.createdAt),
+    }
+  })
+  const projectIds = new Set(backupData.projects.map(project => project.id))
 
   // Atomic IndexedDB transaction across all 4 stores
   const tx = db.transaction(['projects', 'issues', 'screenshots', 'settings'], 'readwrite')
@@ -312,12 +352,12 @@ export async function restoreBackupData(backupData: BackupData): Promise<void> {
 
     // Populate projects
     for (const project of backupData.projects) {
-      await projectStore.put(project)
+      await projectStore.put(cleanProject(project))
     }
 
     // Populate issues
     for (const issue of backupData.issues) {
-      await issueStore.put(normalizeIssueFields(issue))
+      await issueStore.put(cleanIssue(issue, projectIds))
     }
 
     // Populate screenshots
@@ -332,7 +372,8 @@ export async function restoreBackupData(backupData: BackupData): Promise<void> {
 
     await tx.done
   } catch (err) {
-    tx.abort()
+    try { tx.abort() } catch { /* already closed */ }
+    await tx.done.catch(() => {})
     throw new Error(`Restoration failed: ${err instanceof Error ? err.message : String(err)}`)
   }
 }

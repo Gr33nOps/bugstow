@@ -77,9 +77,11 @@ import {
 } from "../../services/backupService"
 import { migrateBackupToTeam, selectProjectBackup, type MigrationResult } from "../../services/teamMigration"
 import { getDB } from "../../storage/db"
-import type { IssueType, IssuePriority, IssueSeverity, IssueDetails, BackupData, EncryptedBackupPayload } from "../../types"
+import type { IssueType, IssuePriority, IssueSeverity, IssueStatus, IssueDetails, BackupData, EncryptedBackupPayload } from "../../types"
 import { IssueReportFields, PriorityBadge, STATUS_LABELS } from '../common/IssueReportFields'
-import type { TeamIssue, TeamMember, CurrentUser } from "../../types/team"
+import type { Team, TeamIssue, TeamMember, CurrentUser } from "../../types/team"
+import { copyText } from "../../lib/clipboard"
+import { IMAGE_TYPES, pastedImages } from "../../lib/pasteImages"
 import { placeFloatingMenu } from "../../lib/floatingMenu"
 import { TeamIssueDetail } from "./TeamIssueDetail"
 import { TrashView } from '../common/TrashView'
@@ -367,6 +369,7 @@ function Workspace({
   const [showChangePassword, setShowChangePassword] = useState(false)
   const [showBackups, setShowBackups] = useState(false)
   const [moving, setMoving] = useState<{ id: string; name: string } | null>(null)
+  const createdForMove = useRef<Team | null>(null)
   const canMoveProjects = activeTeam?.role === "owner" || activeTeam?.role === "admin"
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -605,8 +608,15 @@ function Workspace({
                 <div className="border-t border-slate-100 dark:border-slate-800 my-1" />
                 <CreateTeamInline
                   onCreate={async (name) => {
-                    await data.createTeam(name)
+                    try {
+                      await data.createTeam(name)
+                    } catch (error) {
+                      notify(error instanceof Error ? error.message : "Could not create the workspace")
+                      throw error
+                    }
                     setShowTeamMenu(false)
+                    setSelectedId(null)
+                    clearIssueLink()
                   }}
                 />
               </div>
@@ -698,8 +708,7 @@ function Workspace({
               type="button"
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(`bugstow connect ${remoteAddress}`)
-                  notify("Setup command copied")
+                  notify(await copyText(`bugstow connect ${remoteAddress}`) ? "Setup command copied" : `Run: bugstow connect ${remoteAddress}`)
                 } catch {
                   notify(`Run: bugstow connect ${remoteAddress}`)
                 }
@@ -734,13 +743,13 @@ function Workspace({
               ? "Completed"
               : statusFilter === "all"
                 ? "All issues"
-                : statusFilter === "active" ? "Active issues" : `${statusFilter.replace('_', ' ')} issues`}
+                : statusFilter === "active" ? "Active issues" : `${STATUS_LABELS[statusFilter as IssueStatus]} issues`}
           </h1>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-3"><p className="page-description">
             {activeTeam?.name || "Your workspace"} · {filtered.length} issue
             {filtered.length === 1 ? "" : "s"}
           </p>
-          <ViewSwitcher board={boardView} onChange={value => { setBoardView(value); setStatusFilter("all"); setSelectedId(null); clearIssueLink() }} /></div>
+          <ViewSwitcher board={boardView} onChange={value => { setBoardView(value); setStatusFilter(value ? "all" : "active"); setSelectedId(null); clearIssueLink() }} /></div>
         </div>
         <div
           className={`${
@@ -768,6 +777,7 @@ function Workspace({
             className="max-w-40 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
           >
             <option value="all">All projects</option>
+            <option value="unassigned">No project</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -966,7 +976,7 @@ function Workspace({
                 onClose={() => { setSelectedId(null); const url = new URL(window.location.href); url.searchParams.delete('issue'); window.history.pushState({}, '', url) }}
                 onToast={notify}
                 currentUserId={me.id}
-                onCopyLink={async () => { if (!activeTeamId) return; const base = me.shareUrl ? new URL(`${window.location.pathname}${window.location.search}`, me.shareUrl).href : window.location.href; await navigator.clipboard.writeText(issueLink(base, activeTeamId, selected.id)); notify('Issue link copied') }}
+                onCopyLink={async () => { if (!activeTeamId) return; const base = me.shareUrl ? new URL(`${window.location.pathname}${window.location.search}`, me.shareUrl).href : window.location.href; const link = issueLink(base, activeTeamId, selected.id); notify(await copyText(link) ? 'Issue link copied' : `Copy this link: ${link}`, 6000) }}
               />
             ) : (
               <div className="flex-1 hidden md:flex items-center justify-center text-sm text-slate-400">
@@ -987,10 +997,11 @@ function Workspace({
             members={members}
             onCreate={data.createIssue}
             onClose={() => { setShowNew(false); setInitialCapture(null) }}
-            onDone={() => {
+            onDone={(problem) => {
               setShowNew(false)
               setInitialCapture(null)
-              notify("Issue created")
+              if (problem) notify(`Issue created, but not every screenshot was added: ${problem}`, 8000)
+              else notify("Issue created")
             }}
           />
         )}
@@ -1013,10 +1024,14 @@ function Workspace({
             project={moving}
             from={activeTeam}
             teams={teams}
-            onClose={() => setMoving(null)}
+            onClose={() => { createdForMove.current = null; setMoving(null) }}
             onMove={async (toTeamId, newName) => {
               let dest = teams.find((t) => t.id === toTeamId)
-              if (newName) dest = await data.createTeam(newName, { activate: false })
+              if (newName) {
+                // Trying again after a failed move uses the workspace made the first time.
+                dest = createdForMove.current?.name === newName ? createdForMove.current : await data.createTeam(newName, { activate: false })
+                createdForMove.current = dest
+              }
               if (!dest) throw new Error("Pick a workspace.")
               const r = await data.moveProject(moving.id, dest.id)
               // Stay where you are; the toast says where it went.
@@ -1024,6 +1039,7 @@ function Workspace({
               notify(
                 `Moved “${moving.name}” and ${r.moved} issue${r.moved === 1 ? "" : "s"} to ${dest.name}`,
               )
+              createdForMove.current = null
               setMoving(null)
             }}
           />
@@ -1067,11 +1083,13 @@ function Workspace({
             onClose={closeMigrate}
             onDone={async (r) => {
               closeMigrate()
-              await data.reload()
+              await data.reload().catch(() => {})
               notify(
                 `Copied ${r.issues} issue${r.issues === 1 ? "" : "s"}` +
                   (r.projects ? ` and ${r.projects} project${r.projects === 1 ? "" : "s"}` : "") +
-                  (r.alreadyThere ? `. ${r.alreadyThere} GitHub issue${r.alreadyThere === 1 ? " was" : "s were"} already here.` : ""),
+                  (r.alreadyThere ? `. ${r.alreadyThere} GitHub issue${r.alreadyThere === 1 ? " was" : "s were"} already here.` : "") +
+                  (r.failedScreenshots ? `. ${r.failedScreenshots} screenshot${r.failedScreenshots === 1 ? "" : "s"} could not be copied.` : ""),
+                r.failedScreenshots ? 8000 : undefined,
               )
             }}
             onToast={notify}
@@ -1250,7 +1268,15 @@ function ProjectMenu({ name, onMove, onDelete }: { name: string; onMove: () => v
     document.addEventListener("mousedown", closeIfOutside)
     window.addEventListener("resize", close)
     window.addEventListener("scroll", close, true)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.stopPropagation()
+      setPosition(null)
+      buttonRef.current?.focus()
+    }
+    document.addEventListener("keydown", onKey, true)
     return () => {
+      document.removeEventListener("keydown", onKey, true)
       document.removeEventListener("mousedown", closeIfOutside)
       window.removeEventListener("resize", close)
       window.removeEventListener("scroll", close, true)
@@ -1335,7 +1361,7 @@ function MoveProjectModal({
   const [err, setErr] = useState<string | null>(null)
   const othersHere = from.member_count - 1
   return (
-    <ModalShell onClose={onClose}>
+    <ModalShell onClose={onClose} dismissible={!busy}>
       <form
         className="flex flex-col gap-4"
         onSubmit={async (e) => {
@@ -1459,6 +1485,8 @@ function CreateTeamInline({
         try {
           await onCreate(name.trim())
           setName("")
+        } catch {
+          // the parent shows why; the name stays for another try
         } finally {
           setBusy(false)
         }
@@ -1627,9 +1655,10 @@ function NewIssueModal({
       assigneeId: string | null
     },
     screenshots?: Array<{ base64: string; mimeType: string; filename?: string }>,
+    onScreenshotError?: (message: string) => void,
   ) => Promise<TeamIssue>
   onClose: () => void
-  onDone: () => void
+  onDone: (problem?: string) => void
 }) {
   const [title, setTitle] = useState(initialTitle || "")
   const [description, setDescription] = useState(initialDescription || "")
@@ -1655,7 +1684,7 @@ function NewIssueModal({
 
   const addFiles = (incoming: Iterable<File>) => {
     const additions = Array.from(incoming)
-      .filter((file) => file.type.startsWith("image/"))
+      .filter((file) => IMAGE_TYPES.includes(file.type))
       .map((file) => ({ file, previewUrl: URL.createObjectURL(file) }))
     if (additions.length > 0) setFiles((current) => [...current, ...additions])
     if (fileRef.current) fileRef.current.value = ""
@@ -1672,11 +1701,10 @@ function NewIssueModal({
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const pasted = Array.from(e.clipboardData?.items || [])
-        .filter((item) => item.type.startsWith("image/"))
-        .map((item) => item.getAsFile())
-        .filter((file): file is File => Boolean(file))
-      if (pasted.length > 0) addFiles(pasted)
+      const pasted = pastedImages(e)
+      if (pasted.length === 0) return
+      e.preventDefault()
+      addFiles(pasted)
     }
     window.addEventListener("paste", onPaste)
     return () => window.removeEventListener("paste", onPaste)
@@ -1699,6 +1727,7 @@ function NewIssueModal({
         const { base64, mimeType } = await fileToBase64(file)
         return { base64, mimeType, filename: file.name }
       }))
+      let problem: string | undefined
       await onCreate(
         {
           title: title.trim(),
@@ -1712,8 +1741,9 @@ function NewIssueModal({
           assigneeId: assigneeId || null,
         },
         shots,
+        (message) => { problem = message },
       )
-      onDone()
+      onDone(problem)
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : "Could not create issue.")
     } finally {
@@ -2014,8 +2044,13 @@ function MembersModal({
                     <button
                       type="button"
                       onClick={async () => {
+                        const self = m.user_id === me.id
+                        if (!window.confirm(self
+                          ? `Leave ${teamName}? You will need a new invite link to come back.`
+                          : `Remove ${m.name || login} from ${teamName}? Their issues stay, without an assignee.`)) return
                         try {
                           await onRemove(m.user_id)
+                          if (self) onClose()
                           onToast("Removed from the workspace")
                         } catch (e) {
                           onToast(e instanceof Error ? e.message : "Failed")
@@ -2103,12 +2138,7 @@ function MembersModal({
 /** A fresh invite link, ready to copy. It's shown once: only its hash is stored. */
 function InviteLinkBox({ link, onToast, onAnother }: { link: string; onToast: (m: string) => void; onAnother: () => void }) {
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(link)
-      onToast("Invite link copied")
-    } catch {
-      onToast("Select the link and copy it yourself")
-    }
+    onToast(await copyText(link) ? "Invite link copied" : "Select the link and copy it yourself")
   }
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-3">
@@ -2151,12 +2181,7 @@ function Reachability({ shareUrl, onToast }: { shareUrl: string | null; onToast:
   const desktop = isDesktopEdition()
   const onlyThisComputer = !shareUrl && connectionKind() === "localhost"
   const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      onToast("Command copied")
-    } catch {
-      onToast("Select it and copy it yourself")
-    }
+    onToast(await copyText(text) ? "Command copied" : "Select it and copy it yourself")
   }
   const Cmd = ({ text }: { text: string }) => (
     <button
@@ -2359,13 +2384,8 @@ function ResetPasswordDialog({
 
   const copy = async () => {
     if (!temp) return
-    try {
-      await navigator.clipboard.writeText(temp)
-      setCopied(true)
-    } catch {
-      // Clipboard can be unavailable over plain-HTTP LAN; the text is selectable.
-      setErr("Copy is blocked here. Select the password and copy it manually.")
-    }
+    if (await copyText(temp)) setCopied(true)
+    else setErr("Copy is blocked here. Select the password and copy it manually.")
   }
 
   return (
@@ -2663,16 +2683,19 @@ function MigrateModal({
   const onFile = (file: File) => {
     setError(null)
     setFileData(null)
+    setRaw(null)
+    setEncrypted(false)
+    setPassphrase("")
     const reader = new FileReader()
     reader.onload = (e) => {
       try {
         const parsed = JSON.parse(e.target?.result as string)
-        setRaw(parsed)
         const check = validateBackupStructure(parsed)
         if (!check.isValid) {
           setError(check.error || "That isn’t a BugsTow backup file.")
           return
         }
+        setRaw(parsed)
         setEncrypted(Boolean(check.isEncrypted))
         if (!check.isEncrypted && check.data) setFileData(check.data)
       } catch {
@@ -2728,13 +2751,13 @@ function MigrateModal({
   }
 
   return (
-    <ModalShell onClose={onClose}>
+    <ModalShell onClose={onClose} dismissible={!busy}>
       <div className="flex flex-col gap-4">
         <div className="flex items-start justify-between gap-3">
           <h3 className="text-lg font-semibold">
             {projectToCopy ? `Copy ${projectToCopy.name} to ${teamName}` : `Copy Local issues into ${teamName}`}
           </h3>
-          <button type="button" onClick={onClose} aria-label="Close dialog" className="p-2 -mt-1 text-slate-400">
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Close dialog" className="p-2 -mt-1 text-slate-400 disabled:opacity-40">
             <X size={16} />
           </button>
         </div>
@@ -2782,6 +2805,7 @@ function MigrateModal({
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0]
+            e.target.value = "" // the same file can be chosen again
             if (f) onFile(f)
           }}
         />

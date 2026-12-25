@@ -15,8 +15,10 @@ import {
 } from 'lucide-react'
 import type { IssueType, IssuePriority, IssueSeverity, IssueDetails, IssueStatus } from '../../types'
 import type { TeamIssue, TeamMember, TeamIssueEvent } from '../../types/team'
-import { IssueConflictError, fetchScreenshotBlob, listIssueActivity, addIssueComment, deleteIssueComment, type ScreenshotUpload } from '../../services/teamApi'
+import { IssueConflictError, fetchScreenshotBlob, listIssueActivity, addIssueComment, deleteIssueComment, ScreenshotSyncError, type ScreenshotUpload } from '../../services/teamApi'
 import { copyTextAndImageToClipboard } from '../../services/promptService'
+import { copyText as copyToClipboard } from '../../lib/clipboard'
+import { IMAGE_TYPES, isDialogOpen, pastedImages } from '../../lib/pasteImages'
 import { generatePromptWithTemplate } from '../../services/promptTemplates'
 import { usePromptTemplateSelection } from '../common/PromptTemplateControls'
 import { FixReferences } from '../common/FixReferences'
@@ -50,7 +52,7 @@ interface TeamIssueDetailProps {
   members: TeamMember[]
   projects: { id: string; name: string }[]
   loadScreenshotUrl: (id: string) => Promise<string | undefined>
-  onUpdate: (id: string, updates: IssueUpdates) => Promise<TeamIssue>
+  onUpdate: (id: string, updates: IssueUpdates, baseVersion?: string) => Promise<TeamIssue>
   onSyncScreenshots: (id: string, keepIds: string[], additions: ScreenshotUpload[]) => Promise<string[]>
   onReload: (latest: TeamIssue) => void
   onDelete: (id: string) => Promise<void>
@@ -95,6 +97,10 @@ export function TeamIssueDetail({
   const [menuOpen, setMenuOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [conflict, setConflict] = useState<TeamIssue | null>(null)
+  const conflictRef = useRef<HTMLDivElement>(null)
+  // The notice is above the form and Save is below it: bring the notice into view.
+  const showConflict = () => conflictRef.current?.scrollIntoView({ block: 'center' })
+  useEffect(() => { if (conflict) showConflict() }, [conflict])
   const [title, setTitle] = useState(issue.title)
   const [description, setDescription] = useState(issue.description)
   const [projectId, setProjectId] = useState(issue.project_id || '')
@@ -108,6 +114,9 @@ export function TeamIssueDetail({
   const [keepIds, setKeepIds] = useState(issue.screenshot_ids)
   const [newImages, setNewImages] = useState<PendingImage[]>([])
   const newImagesRef = useRef<PendingImage[]>([])
+  // The version the draft started from. The list may refresh meanwhile; saving
+  // must still notice what a teammate changed since.
+  const baseVersion = useRef(issue.updated_at)
   const [shotUrls, setShotUrls] = useState<Record<string, string>>({})
   const [events, setEvents] = useState<TeamIssueEvent[]>([])
   const [comment, setComment] = useState('')
@@ -125,7 +134,15 @@ export function TeamIssueDetail({
     setNewImages([])
   }
 
+  const startEdit = () => {
+    setMenuOpen(false)
+    if (editing) return // keep what is being written
+    resetDraft()
+    setEditing(true)
+  }
+
   const resetDraft = () => {
+    baseVersion.current = issue.updated_at
     setTitle(issue.title)
     setDescription(issue.description)
     setProjectId(issue.project_id || '')
@@ -173,8 +190,10 @@ export function TeamIssueDetail({
   }, [menuOpen])
 
   const addFiles = (incoming: Iterable<File>) => {
-    const additions = Array.from(incoming)
-      .filter((file) => file.type.startsWith('image/'))
+    const files = Array.from(incoming)
+    if (files.some((file) => !IMAGE_TYPES.includes(file.type))) onToast('Only PNG, JPG, WEBP and GIF images can be attached')
+    const additions = files
+      .filter((file) => IMAGE_TYPES.includes(file.type))
       .map((file) => ({ file, previewUrl: URL.createObjectURL(file) }))
     if (additions.length > 0) setNewImages((current) => [...current, ...additions])
     if (fileRef.current) fileRef.current.value = ''
@@ -183,11 +202,10 @@ export function TeamIssueDetail({
   useEffect(() => {
     if (!editing) return
     const paste = (event: ClipboardEvent) => {
-      const images = Array.from(event.clipboardData?.items || [])
-        .filter((item) => item.type.startsWith('image/'))
-        .map((item) => item.getAsFile())
-        .filter((file): file is File => Boolean(file))
+      if (isDialogOpen()) return
+      const images = pastedImages(event)
       if (images.length > 0) {
+        event.preventDefault()
         addFiles(images)
       }
     }
@@ -195,10 +213,13 @@ export function TeamIssueDetail({
     return () => window.removeEventListener('paste', paste)
   }, [editing])
 
-  const saveUpdate = async (updates: IssueUpdates) => {
-    if (conflict) return null
+  const saveUpdate = async (updates: IssueUpdates, base?: string) => {
+    if (conflict) {
+      showConflict()
+      return null
+    }
     try {
-      return await onUpdate(issue.id, updates)
+      return await onUpdate(issue.id, updates, base)
     } catch (error) {
       if (error instanceof IssueConflictError) {
         setConflict(error.latest)
@@ -242,12 +263,7 @@ export function TeamIssueDetail({
   }
 
   const copyText = async () => {
-    try {
-      await navigator.clipboard.writeText(promptText())
-      onToast('Prompt text copied')
-    } catch {
-      onToast('Copy failed')
-    }
+    onToast(await copyToClipboard(promptText()) ? 'Prompt text copied' : 'Copy failed')
   }
 
   const save = async () => {
@@ -265,15 +281,23 @@ export function TeamIssueDetail({
       priority,
       severity: typeChoice === 'bug' ? severity : null,
       details,
-    })
+    }, baseVersion.current)
     if (updated) {
+      baseVersion.current = updated.updated_at
       try {
         await onSyncScreenshots(issue.id, keepIds, await Promise.all(newImages.map(({ file }) => fileToUpload(file))))
         clearNewImages()
         setEditing(false)
         onToast('Issue updated')
       } catch (error) {
-        onToast(error instanceof Error ? error.message : 'Could not update screenshots')
+        if (error instanceof ScreenshotSyncError) {
+          // Images that did arrive become existing ones, so saving again only sends the rest.
+          const sent = error.uploadedIds
+          newImages.slice(0, sent.length).forEach((image) => URL.revokeObjectURL(image.previewUrl))
+          setNewImages((current) => current.slice(sent.length))
+          setKeepIds((current) => [...current, ...sent])
+        }
+        onToast(`The text is saved, but not every screenshot: ${error instanceof Error ? error.message : 'try again'}`)
       }
     }
     setSaving(false)
@@ -287,7 +311,7 @@ export function TeamIssueDetail({
         </button>
         <div className="flex items-center gap-2.5">
           {!editing && (
-            <button type="button" onClick={() => { resetDraft(); setEditing(true) }} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-3.5 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-200/80 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">
+            <button type="button" onClick={startEdit} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-3.5 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-200/80 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">
               <Edit3 size={15} /> Edit issue
             </button>
           )}
@@ -297,7 +321,7 @@ export function TeamIssueDetail({
             </button>
             {menuOpen && (
               <div role="menu" className="absolute right-0 top-11 z-20 w-44 rounded-lg border border-slate-200 bg-white py-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-800">
-                <button type="button" role="menuitem" onClick={() => { resetDraft(); setEditing(true); setMenuOpen(false) }} className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-700"><Edit3 size={15} /> Edit issue</button>
+                <button type="button" role="menuitem" onClick={startEdit} className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-700"><Edit3 size={15} /> Edit issue</button>
                 <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setConfirmDelete(true) }} className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"><Trash2 size={15} /> Delete</button>
               </div>
             )}
@@ -307,7 +331,7 @@ export function TeamIssueDetail({
 
       <div className="detail-body min-h-0 flex-1 overflow-y-auto px-7 py-6">
         {conflict && (
-          <div role="alert" className="mb-5 flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+          <div ref={conflictRef} role="alert" className="mb-5 flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
             <p className="flex items-start gap-2"><AlertTriangle size={16} className="mt-0.5 shrink-0" /><span><strong>This issue changed on another computer.</strong> Reload it before saving.</span></p>
             <button type="button" onClick={() => { onReload(conflict); setConflict(null); setEditing(false) }} className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white"><RefreshCw size={13} /> Reload issue</button>
           </div>
@@ -363,7 +387,7 @@ export function TeamIssueDetail({
             <section><h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Description</h2>{issue.description ? <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700 dark:text-slate-200">{issue.description}</p> : <p className="text-sm italic text-slate-400">No description yet.</p>}</section>
             {issue.github_url && <a href={issue.github_url} target="_blank" rel="noreferrer" className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-brand hover:underline"><GithubMark size={15} /> View on GitHub #{issue.github_number} <ExternalLink size={12} /></a>}
             <FixReferences links={issue.fix_references || []} onChange={async links => { const saved = await saveUpdate({ fixReferences: links }); if (!saved) throw new Error('Could not save fix references') }} />
-            <button type="button" onClick={() => void onCopyLink()} className="w-fit rounded-lg border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700">Copy issue link</button>
+            <button type="button" onClick={() => void onCopyLink().catch(() => onToast('Copy failed'))} className="w-fit rounded-lg border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700">Copy issue link</button>
             <section className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-700 dark:bg-slate-800/40">
               <div className="mb-3 flex items-center justify-between gap-3"><h2 className="flex items-center gap-2 text-sm font-semibold"><Copy size={15} className="text-brand" /> Copy for your AI assistant</h2><span className="text-xs text-slate-500">Paste into the tool you use</span></div>
               {promptTemplate.controls}
@@ -375,7 +399,7 @@ export function TeamIssueDetail({
             </section>
             {issue.screenshot_ids.length > 0 && <section><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold text-slate-600 dark:text-slate-300">Screenshots ({issue.screenshot_ids.length})</h2><span className="text-xs text-slate-400">Click an image to enlarge it</span></div><div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{issue.screenshot_ids.map((id, index) => shotUrls[id] && <a key={id} href={shotUrls[id]} target="_blank" rel="noreferrer" className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800"><img src={shotUrls[id]} alt={`Screenshot ${index + 1}`} width="800" height="450" loading="lazy" className="h-auto w-full object-contain" /></a>)}</div></section>}
             <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-700"><h2 className="text-sm font-semibold">Activity and comments</h2>
-              <ol className="space-y-2">{events.map(event => <li key={event.id} className="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800"><div className="flex items-center gap-2 text-xs text-slate-500"><strong>{event.author_name || 'Teammate'}</strong><span>{event.kind}</span><time dateTime={event.created_at}>{timeAgo(event.created_at)}</time>{event.kind === 'comment' && event.author_id === currentUserId && <button type="button" className="ml-auto underline" onClick={async () => { await deleteIssueComment(issue.id, event.id); setEvents(current => current.filter(item => item.id !== event.id)) }}>Delete</button>}</div><p className="mt-1 whitespace-pre-wrap">{event.body}</p></li>)}</ol>
+              <ol className="space-y-2">{events.map(event => <li key={event.id} className="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800"><div className="flex items-center gap-2 text-xs text-slate-500"><strong>{event.author_name || 'Teammate'}</strong><span>{event.kind}</span><time dateTime={event.created_at}>{timeAgo(event.created_at)}</time>{event.kind === 'comment' && event.author_id === currentUserId && <button type="button" className="ml-auto underline" onClick={async () => { try { await deleteIssueComment(issue.id, event.id); setEvents(current => current.filter(item => item.id !== event.id)) } catch (error) { onToast(error instanceof Error ? error.message : 'Could not delete the comment') } }}>Delete</button>}</div><p className="mt-1 whitespace-pre-wrap">{event.kind === 'status' ? STATUS_LABELS[event.body as IssueStatus] || event.body : event.body}</p></li>)}</ol>
               <form onSubmit={async event => { event.preventDefault(); if (!comment.trim() || posting) return; setPosting(true); try { const added = await addIssueComment(issue.id, comment); setEvents(current => [...current, added]); setComment('') } catch (error) { onToast(error instanceof Error ? error.message : 'Could not post comment') } finally { setPosting(false) } }} className="flex flex-col gap-2"><label htmlFor="team-comment" className="text-xs font-semibold">Add a comment</label><textarea id="team-comment" value={comment} onChange={event => setComment(event.target.value)} maxLength={4000} rows={3} className="rounded-lg border border-slate-300 bg-white p-2 text-sm dark:border-slate-700 dark:bg-slate-900" /><button type="submit" disabled={posting || !comment.trim()} className="w-fit rounded-lg bg-brand px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Post comment</button></form>
             </section>
           </div>

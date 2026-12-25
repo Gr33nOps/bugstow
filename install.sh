@@ -97,7 +97,8 @@ fi
 
 # ── 2. Stop a running BugsTow (an update replaces its files) ───────────────
 if [ -x "$NODE_DIR/bin/node" ] && [ -f "$APP_DIR/bugstow.mjs" ]; then
-  "$NODE_DIR/bin/node" "$APP_DIR/bugstow.mjs" stop >/dev/null 2>&1 || true
+  "$NODE_DIR/bin/node" "$APP_DIR/bugstow.mjs" stop >/dev/null 2>&1 ||
+    die "The running BugsTow app could not be stopped. Its files were not changed. Close it, then run the installer again."
 fi
 
 # ── 3. Private Node.js ──────────────────────────────────────────────────────
@@ -125,8 +126,13 @@ staged="$(find "$tmp/pkg" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
   PATH="$NODE_DIR/bin:$PATH" "$NODE_DIR/bin/npm" ci --omit=dev --no-audit --no-fund --no-update-notifier --loglevel=error
 ) || die "Installing BugsTow's libraries failed (see the npm output above)."
 rm -rf "$APP_DIR.old"
-[ -d "$APP_DIR" ] && mv "$APP_DIR" "$APP_DIR.old"
-mv "$staged" "$APP_DIR"
+if [ -d "$APP_DIR" ]; then mv "$APP_DIR" "$APP_DIR.old"; fi
+if ! mv "$staged" "$APP_DIR"; then
+  # Put the version that worked back.
+  rm -rf "$APP_DIR"
+  if [ -d "$APP_DIR.old" ]; then mv "$APP_DIR.old" "$APP_DIR"; fi
+  die "Could not install the new version (is the disk full?). The previous one is back in place."
+fi
 rm -rf "$APP_DIR.old"
 say "BugsTow $(cat "$APP_DIR/VERSION") installed in $APP_DIR"
 

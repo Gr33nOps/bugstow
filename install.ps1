@@ -146,7 +146,15 @@ function Install-BugsTow {
     $old = "$AppDir.old"
     if (Test-Path $old) { Remove-Item -Recurse -Force -LiteralPath $old -ErrorAction SilentlyContinue }
     if (Test-Path $AppDir) { Move-Item -LiteralPath $AppDir -Destination $old }
-    Move-Item -LiteralPath $staged.FullName -Destination $AppDir
+    try { Move-Item -LiteralPath $staged.FullName -Destination $AppDir -ErrorAction Stop }
+    catch {
+      # Put the version that worked back.
+      if (Test-Path $old) {
+        if (Test-Path $AppDir) { Remove-Item -Recurse -Force -LiteralPath $AppDir -ErrorAction SilentlyContinue }
+        Move-Item -LiteralPath $old -Destination $AppDir
+      }
+      throw
+    }
     if (Test-Path $old) { Remove-Item -Recurse -Force -LiteralPath $old -ErrorAction SilentlyContinue }
     $version = (Get-Content (Join-Path $AppDir 'VERSION') -Raw).Trim()
     Say "BugsTow $version installed in $AppDir"

@@ -95,13 +95,61 @@ export function verifyBackup(dir: string): BackupManifest {
   return manifest
 }
 
-export async function runBackup(): Promise<{
+export interface BackupResult {
   dir: string
   manifest: BackupManifest
   external: ExternalBackupStatus
-}> {
+}
+
+let running: Promise<BackupResult> | null = null
+
+/** Take a backup now. A call while one is running waits for that one. */
+export function runBackup(): Promise<BackupResult> {
+  running ??= takeBackup().finally(() => {
+    running = null
+  })
+  return running
+}
+
+async function takeBackup(): Promise<BackupResult> {
   const name = tsName()
   const dir = path.join(config.backupsDir, name)
+  let manifest: BackupManifest
+  try {
+    manifest = await writeLocalBackup(dir)
+  } catch (err) {
+    // Never leave a half-written folder behind: it would fill the disk, or be
+    // counted as a good backup and push a real one out.
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // the original error matters more
+    }
+    throw err
+  }
+  rotate(config.backupsDir, config.backupRetention)
+
+  if (config.backupExternalDir) {
+    try {
+      copyToExternal(dir, name)
+      externalStatus.lastSuccessAt = new Date().toISOString()
+      externalStatus.lastBackup = name
+      externalStatus.lastError = null
+      externalStatus.lastErrorAt = null
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      externalStatus.lastError = message
+      externalStatus.lastErrorAt = new Date().toISOString()
+      console.error(`\n  EXTERNAL BACKUP FAILED (${config.backupExternalDir}): ${message}`)
+      console.error('  The local backup in /data/backups succeeded. BugsTow keeps running.\n')
+    }
+  }
+
+  return { dir, manifest, external: getExternalBackupStatus() }
+}
+
+/** Write and verify one complete backup folder. */
+async function writeLocalBackup(dir: string): Promise<BackupManifest> {
   const shotsDir = path.join(dir, 'screenshots')
   fs.mkdirSync(shotsDir, { recursive: true })
 
@@ -146,25 +194,7 @@ export async function runBackup(): Promise<{
   // Manifest last: a folder without one is incomplete and is never listed.
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2))
   verifyBackup(dir)
-  rotate(config.backupsDir, config.backupRetention)
-
-  if (config.backupExternalDir) {
-    try {
-      copyToExternal(dir, name)
-      externalStatus.lastSuccessAt = new Date().toISOString()
-      externalStatus.lastBackup = name
-      externalStatus.lastError = null
-      externalStatus.lastErrorAt = null
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      externalStatus.lastError = message
-      externalStatus.lastErrorAt = new Date().toISOString()
-      console.error(`\n  EXTERNAL BACKUP FAILED (${config.backupExternalDir}): ${message}`)
-      console.error('  The local backup in /data/backups succeeded. BugsTow keeps running.\n')
-    }
-  }
-
-  return { dir, manifest, external: getExternalBackupStatus() }
+  return manifest
 }
 
 /** Copy a finished local backup to the external location, atomically. */
@@ -214,12 +244,15 @@ function rotate(root: string, keep: number): void {
   }
 }
 
+/** Only folders BugsTow named itself: rotation must never delete anything else. */
+const BACKUP_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/
+
 /** Complete backup folder names in `root`, oldest first. */
 function listBackupsIn(root: string): string[] {
   if (!fs.existsSync(root)) return []
   return fs
     .readdirSync(root)
-    .filter(n => !n.startsWith('.') && fs.existsSync(path.join(root, n, 'manifest.json')))
+    .filter(n => BACKUP_NAME.test(n) && fs.existsSync(path.join(root, n, 'manifest.json')))
     .sort()
 }
 
@@ -238,15 +271,41 @@ export function listExternalBackups(): string[] {
   }
 }
 
-let timer: NodeJS.Timeout | null = null
+/** When a backup was taken, from its folder name (ms since 1970). */
+function backupTime(name: string): number {
+  return Date.parse(name.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/, 'T$1:$2:$3.$4Z'))
+}
 
+/** True when there is no backup yet, or the newest one is older than the interval. */
+export function backupDue(names: string[], intervalMs: number, at = Date.now()): boolean {
+  const newest = names[names.length - 1]
+  if (!newest) return true
+  const age = at - backupTime(newest)
+  // A time in the future means the clock was changed; don't wait for it.
+  return !(age >= 0) || age >= intervalMs
+}
+
+const CHECK_EVERY_MS = 15 * 60 * 1000
+
+/**
+ * Checks shortly after startup, then every 15 minutes, whether a backup is due.
+ * Going by the age of the newest backup (instead of one long timer) means
+ * restarting often doesn't push older backups out, and a PC that is off or
+ * asleep at the planned time catches up afterwards.
+ */
 export function startBackupScheduler(): void {
   if (!config.backupEnabled) return
-  const intervalMs = Math.max(0.25, config.backupIntervalHours) * 60 * 60 * 1000
-  const run = () => runBackup().catch(err => console.error('\n  BACKUP FAILED:', err instanceof Error ? err.message : err, '\n'))
-  // Take one shortly after startup so a fresh install has a baseline backup,
-  // then on the configured interval.
-  setTimeout(run, 60 * 1000).unref?.()
-  timer = setInterval(run, intervalMs)
-  timer.unref?.()
+  const intervalMs = config.backupIntervalHours * 60 * 60 * 1000
+  const check = () => {
+    try {
+      // One minute of slack, so checks landing just short of the interval don't skip a round.
+      if (!backupDue(listBackups(), intervalMs - 60_000)) return
+    } catch (err) {
+      console.error('\n  BACKUP CHECK FAILED:', err instanceof Error ? err.message : err, '\n')
+      return
+    }
+    runBackup().catch(err => console.error('\n  BACKUP FAILED:', err instanceof Error ? err.message : err, '\n'))
+  }
+  setTimeout(check, 60 * 1000).unref?.()
+  setInterval(check, CHECK_EVERY_MS).unref?.()
 }

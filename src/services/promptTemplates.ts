@@ -51,7 +51,10 @@ export function generatePromptWithTemplate(issue: Issue, project: Project | null
   if (templateId === 'custom') {
     const template = customTemplate.trim() || getSavedCustomTemplate()
     if (!template) return generateIssuePrompt(issue, project)
-    return template.replaceAll('{{title}}', issue.title).replaceAll('{{description}}', issue.description).replaceAll('{{issue}}', report)
+    // In one pass, so text in the issue is never treated as a placeholder or
+    // as one of replace()'s own $ patterns.
+    const values: Record<string, string> = { title: issue.title, description: issue.description, issue: report }
+    return template.replace(/\{\{(title|description|issue)\}\}/g, (_all, key: string) => values[key])
   }
   const instruction = PROMPT_TEMPLATES.find(template => template.id === templateId)?.instruction || PROMPT_TEMPLATES[0].instruction
   return `${instruction}\n\nIssue details:\n${report}`

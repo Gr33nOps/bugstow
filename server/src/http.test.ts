@@ -317,6 +317,47 @@ test('invite links: no email, single use, and a username-only account signs in',
 })
 
 
+test('a failed sign-up gives the invite link back', async () => {
+  const { db } = await import('./db.ts')
+  const token = (await A(`/api/invite-links?teamId=${teamId}`, { method: 'POST', body: {} })).data.token
+  const signUp = () =>
+    client()('/api/auth/sign-up/email', {
+      method: 'POST',
+      body: { email: 'finn@bugstow.invalid', password: pw(), name: 'finn' },
+      headers: { 'x-bugstow-invite': token },
+    })
+  db.exec("create temp trigger fail_signup before insert on user begin select raise(abort, 'disk full'); end")
+  try {
+    assert.notEqual((await signUp()).status, 200)
+  } finally {
+    db.exec('drop trigger fail_signup')
+  }
+  assert.equal((await A(`/api/invite-links/info?token=${token}`)).status, 200, 'the link still works')
+  assert.equal((await signUp()).status, 200)
+  assert.equal((await A(`/api/invite-links/info?token=${token}`)).status, 404)
+})
+
+test('removing someone also removes their invites and assignments', async () => {
+  const G = client()
+  const token = (await A(`/api/invite-links?teamId=${teamId}`, { method: 'POST', body: { role: 'admin' } })).data.token
+  const joined = await G('/api/auth/sign-up/email', {
+    method: 'POST',
+    body: { email: 'gale@bugstow.invalid', password: pw(), name: 'gale' },
+    headers: { 'x-bugstow-invite': token },
+  })
+  const galeId = joined.data.user.id
+  const wayBack = (await G(`/api/invite-links?teamId=${teamId}`, { method: 'POST', body: { role: 'admin' } })).data.token
+  await G(`/api/members?teamId=${teamId}`, { method: 'POST', body: { email: 'gale-two@lan.test', role: 'admin' } })
+  const issue = (await A(`/api/issues?teamId=${teamId}`, { method: 'POST', body: { title: 'Gale has this', assigneeId: galeId } })).data.issue
+  assert.equal(issue.assignee_id, galeId)
+
+  assert.equal((await A(`/api/members?teamId=${teamId}&userId=${galeId}`, { method: 'DELETE' })).status, 200)
+  assert.equal((await G('/api/invite-links/accept', { method: 'POST', body: { token: wayBack } })).status, 404, 'cannot rejoin with their own link')
+  const invites = (await A(`/api/members?teamId=${teamId}`)).data.invites as Array<{ email: string }>
+  assert.ok(!invites.some(i => i.email === 'gale-two@lan.test'))
+  assert.equal((await A(`/api/issues/link?id=${issue.id}`)).data.issue.assignee_id, null)
+})
+
 test('repeated failed sign-ins are throttled', async () => {
   const guesser = client()
   let throttled = false
@@ -616,4 +657,66 @@ test('deleting a Team project leaves its issues recoverable as unassigned', asyn
   const stored = (await A(`/api/issues?teamId=${teamId}`)).data.issues.find((item: { id: string }) => item.id === issue.id)
   assert.equal(stored.project_id, null)
   assert.equal(stored.title, 'Keep me')
+})
+
+test('bad requests are answered as JSON, never as an HTML error page', async () => {
+  const cookie = '' // no session needed: the body is read before the route runs
+  const broken = await fetch(`${BASE}/api/teams`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: BASE, Cookie: cookie },
+    body: '{"name":',
+  })
+  assert.equal(broken.status, 400)
+  assert.match(((await broken.json()) as { error: string }).error, /not valid JSON/)
+  const huge = await A('/api/teams', { method: 'POST', body: { name: 'x'.repeat(15 * 1024 * 1024) } })
+  assert.equal(huge.status, 413)
+  assert.match(huge.data.error, /10 MB/)
+})
+
+test('fields of the wrong type are ignored instead of failing the request', async () => {
+  const project = await A(`/api/projects?teamId=${teamId}`, {
+    method: 'POST',
+    body: { name: 'Odd input', color: { a: 1 }, description: ['x'] },
+  })
+  assert.equal(project.status, 201)
+  assert.equal(project.data.project.color, '#5B50F6')
+  assert.equal(project.data.project.description, null)
+  const issue = await A(`/api/issues?teamId=${teamId}`, { method: 'POST', body: { title: 'Odd', description: { a: 1 } } })
+  assert.equal(issue.status, 201)
+  assert.equal(issue.data.issue.description, '')
+})
+
+test('activity records real changes only, with names instead of ids', async () => {
+  const project = (await A(`/api/projects?teamId=${teamId}`, { method: 'POST', body: { name: 'Named project' } })).data.project
+  const id = (await A(`/api/issues?teamId=${teamId}`, { method: 'POST', body: { title: 'Track me' } })).data.issue.id
+  const events = async () => (await A(`/api/issues/activity?id=${id}`)).data.events as Array<{ kind: string; body: string }>
+  // The edit form sends every field back, changed or not.
+  await A(`/api/issues?id=${id}`, {
+    method: 'PATCH',
+    body: { title: ' Track me ', description: '', type: 'bug', status: 'open', priority: 'medium', projectId: '', assigneeId: null },
+  })
+  assert.deepEqual(await events(), [])
+  await A(`/api/issues?id=${id}`, { method: 'PATCH', body: { projectId: project.id, assigneeId: ownerId } })
+  // Bulk: "no project" sent as an empty string, and a priority it already has.
+  const bulk = await A('/api/issues/bulk', { method: 'POST', body: { teamId, ids: [id], changes: { projectId: '', priority: 'medium' } } })
+  assert.equal(bulk.status, 200)
+  assert.deepEqual(
+    (await events()).map(e => [e.kind, e.body]),
+    [['assignment', 'Owner'], ['project', 'Named project'], ['project', 'No project']]
+  )
+})
+
+test('a screenshot whose file is gone answers 404 and the server keeps running', async () => {
+  const id = (await A(`/api/issues?teamId=${teamId}`, { method: 'POST', body: { title: 'Lost file' } })).data.issue.id
+  const shot = (await A(`/api/screenshots?issueId=${id}`, { method: 'POST', body: { base64: PNG, mimeType: 'image/png' } })).data.id
+  const { db } = await import('./db.ts')
+  const file = (db.prepare('select storage_path from screenshots where id = ?').get(shot) as { storage_path: string }).storage_path
+  // A folder in its place exists but can't be read as a file.
+  fs.rmSync(path.join(tmp, 'screenshots', file))
+  fs.mkdirSync(path.join(tmp, 'screenshots', file))
+  const res = await fetch(`${BASE}/api/health`)
+  assert.equal(res.status, 200)
+  const got = await A(`/api/screenshots?id=${shot}`).catch(() => null)
+  assert.ok(!got || got.status === 404)
+  assert.equal((await A('/api/health')).status, 200)
 })

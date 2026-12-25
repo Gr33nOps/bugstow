@@ -37,7 +37,8 @@ export function parseRepo(input: string): GithubRepoRef | null {
 /** Picks a BugsTow type from the issue's labels. */
 export function mapIssueType(labels: Array<{ name?: string } | string> = []): IssueType {
   const names = labels.map(l => (typeof l === 'string' ? l : l.name || '').toLowerCase())
-  if (names.some(n => /(ui|ux|design|css|layout|visual)/.test(n))) return 'uiux'
+  // "ui" and "ux" only as whole words: "build" and "required" contain them too.
+  if (names.some(n => /(^|[^a-z])(ui|ux|uiux)([^a-z]|$)|design|css|layout|visual/.test(n))) return 'uiux'
   if (names.some(n => /(feature|enhancement|idea|proposal|request)/.test(n))) return 'idea'
   return 'bug'
 }
@@ -137,12 +138,17 @@ export async function fetchGithubIssues(
     const url = `https://api.github.com/repos/${repo.owner}/${repo.name}/issues?state=${state}&per_page=100&page=${page}`
     let resp: Response
     try {
-      resp = await doFetch(url, { headers })
+      resp = await doFetch(url, { headers, signal: AbortSignal.timeout(30_000) })
     } catch {
       throw new GithubImportError('NETWORK')
     }
     if (!resp.ok) throw new GithubImportError(errorCodeFor(resp.status, resp.headers.get('x-ratelimit-remaining'), Boolean(token)))
-    const batch = (await resp.json()) as RawIssue[]
+    let batch: RawIssue[]
+    try {
+      batch = (await resp.json()) as RawIssue[]
+    } catch {
+      throw new GithubImportError('NETWORK') // cut off part-way
+    }
     if (!Array.isArray(batch) || batch.length === 0) break
     for (const gh of batch) {
       if (gh.pull_request) continue
