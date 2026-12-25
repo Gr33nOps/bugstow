@@ -9,14 +9,16 @@ Tokens live in `src/index.css`: neutral surfaces, a teal accent (`brand`), seman
 - Page title: 24px, semibold. Body and controls: 14px. Supporting text: 12px or larger.
 - One primary action per form. Secondary actions use a border or plain text.
 - Visible keyboard focus, readable light/dark states and reduced-motion support.
-- Keep navigation predictable: Open issues, Completed, Projects, GitHub import, Settings.
+- Local navigation: Open issues, Completed, Trash, Projects, GitHub export and import, Settings. Team: Active issues, Completed, Trash, projects, GitHub import, People & invitations, Backups.
 - Search and filters belong above the issue list. Details show the description before screenshots and helper actions.
 
 ## Workflows
 
 | Area | Pattern |
 | --- | --- |
-| New issue | Title first, then optional description, project/type and screenshots |
+| New issue | Title first, then optional description, project, type, priority, report details and screenshots |
+| Issue views | The same List/Board switcher, filters and bulk actions in both modes |
+| Deleting | Moves to Trash with Undo; only Trash deletes for good, after a confirmation |
 | First run | One question, "Just you, or with other people?": Local or Team |
 | Settings | General (with the Local/Team switch), Data & backups; reminders open the relevant section |
 | Local → Team | "Copy Local issues" for everything, or Projects → ⋯ → "Copy to Team" for one project. Read straight from this browser; keep Local unchanged |

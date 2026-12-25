@@ -1,4 +1,4 @@
-# Bugstow
+# BugsTow
 
 Spot it. Stow it. Fix it. A privacy-first issue tracker. There is **no hosted site**
 (the Vercel deployment was retired in 2.2.0); people install it:
@@ -22,11 +22,13 @@ No user/team data touches the maintainer's infrastructure.
 - `src/lib/teamServer.ts` - Detects whether a self-hosted team server is present
 - `src/hooks/useBugstowData.ts` - Local data (IndexedDB)
 - `src/hooks/useTeamData.ts` - Team data via the server API (optimistic concurrency on issue edits)
-- `src/services/` - `backupService` (encrypted export/import), `promptService`, `storageService`, `teamApi`, `teamMigration` (Copy Local issues → Team: reads this browser directly or a backup file; keeps status/GitHub link, reuses projects by name)
+- `src/services/` - `backupService` (encrypted export/import, checks and repairs damaged backups), `portabilityExport` (CSV/Markdown), `promptService`, `promptTemplates`, `storageService`, `teamApi`, `teamMigration` (Copy Local issues → Team: reads this browser directly or a backup file; keeps status/GitHub link, reuses projects by name)
 - `src/components/team/` - `ModePicker`, `SelfHostInfo` (eager); `TeamRoot` → `TeamAuthGate`, `TeamApp` (lazy-loaded chunk, only fetched when served by the BugsTow server)
 - `src/components/common/` - Shared Trash, Kanban, prompt-template, duplicate-suggestion, and GitHub fix-reference controls
 - `extension/` - Optional Chrome/Edge capture extension; explicit page capture and reviewable issue handoff, no automatic issue creation
 - `src/lib/connection.ts` - localhost / LAN HTTP / LAN HTTPS classification for honest warnings
+- `src/lib/clipboard.ts` - Copying with a fallback for plain-HTTP servers; `pasteImages.ts` - which pasted clipboard content counts as a screenshot
+- `src/components/team/DesktopWorkspaceGate.tsx` - "Connect to your team" on installed copies: remembers a shared workspace address (same setting as `bugstow connect`)
 - `src/lib/retiredSync.ts` - Deletes the `bugstow_sync` IndexedDB (OAuth tokens/key) left by the cloud sync removed in 2.6
 - `server/` - Self-hosted team server (Express, better-auth, SQLite, filesystem screenshots)
   - `server/src/app.ts` - Builds the Express app (migrations, CSP, CSRF origin check, rate limits, auth, API, frontend)
@@ -61,6 +63,7 @@ No user/team data touches the maintainer's infrastructure.
   - Vite proxies `/api` → the server in dev.
 - Build frontend: `npm run build` · Frontend tests: `npm test` · Typecheck: `npm run typecheck`
 - Server: `cd server && npm test && npm run typecheck`
+- Browser tests: `npm run test:e2e` (Playwright, `e2e/*.e2e.ts`; starts its own servers)
 - Acceptance: `node scripts/acceptance-test.mjs --url <server> --setup-token <token from log>` against a fresh server
 - Releases: attach `bugstow-app-<version>.tar.gz` + `.sha256` (from `scripts/build-app-package.mjs`) to the GitHub release; the installers download the latest release. Team edition deploys via Docker Compose.
 - Test an installer locally: `BUGSTOW_PACKAGE=release/bugstow-app-<v>.tar.gz BUGSTOW_HOME=<scratch> BUGSTOW_NO_PATH=1 BUGSTOW_SHORTCUT_DIR=<scratch> BUGSTOW_NO_BROWSER=1`. The detached server inherits the launcher's stdout, so a piped caller waits until `bugstow stop`.

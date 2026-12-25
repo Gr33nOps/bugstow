@@ -1,4 +1,4 @@
-# Self-hosting Bugstow (Team edition)
+# Self-hosting BugsTow for a team
 
 Team mode runs on a computer or server **your team controls**. Teammates connect
 to it over your network and share projects, issues and screenshots. Shared data
@@ -6,21 +6,21 @@ is stored on that machine (a SQLite database and a screenshots folder). No cloud
 service is required, and the BugsTow maintainer never receives your data.
 
 The team server is the source of truth. When it is off or unreachable,
-teammates cannot access the shared data (their own personal browser data is
+teammates cannot access the shared data (Local issues in their own browsers are
 separate and unaffected).
 
 - **Backend:** Node.js + Express
 - **Database:** SQLite (file-backed)
 - **Screenshots:** local filesystem
 - **Auth:** username + password, server-side sessions (better-auth); no email is sent
-- **Frontend:** the same Bugstow React app, served from the server's own origin
+- **Frontend:** the same BugsTow React app, served from the server's own origin
 
 ---
 
 ## 1. Requirements
 
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose (v2).
-- That's it. You do **not** need Node, SQLite or any cloud account.
+- You don't need Node or SQLite on the host.
 - No internet? Use the offline bundle instead: [`RELEASE_OFFLINE.md`](RELEASE_OFFLINE.md).
 
 ---
@@ -139,8 +139,8 @@ switch (including a compromised device) can read unencrypted traffic.
 
 All data is stored in the Docker named volume `bugstow-data`, mounted at `/data`:
 
-- `/data/bugstow.sqlite` — projects, issues, teams, members, sessions, users
-- `/data/screenshots/` — screenshot image files
+- `/data/bugstow.sqlite`: projects, issues, teams, members, sessions, users
+- `/data/screenshots/`: screenshot image files
 
 Data survives `docker compose restart`, `down`, and `up --build`. It is deleted
 only if you explicitly remove the volume (`docker compose down -v`).
@@ -239,7 +239,7 @@ Additional hardening:
 - Use a long random `BUGSTOW_AUTH_SECRET` and keep `.env` out of version control
   (it is already git-ignored).
 - Restrict who can reach the port (firewall / VPN ACLs).
-- Screenshots may contain private information — treat backups as sensitive.
+- Screenshots may contain private information, so treat backups as sensitive.
 
 ---
 
@@ -252,8 +252,8 @@ Additional hardening:
 | **Teammates can't connect** | Confirm same network, correct host IP, and host firewall allows the port. |
 | **`better-sqlite3` build errors during image build** | The Dockerfile installs build tools; ensure the build isn't running with `--platform` mismatched to your host. |
 | **Container won't start, mentions `BUGSTOW_AUTH_SECRET`** | Set a secret of at least 16 characters in `.env` (production requires it). |
-| **A teammate forgot their password** | The server administrator opens **Members**, clicks the key icon next to them, and gives them the temporary password shown. They choose a new one after signing in. |
-| **Forgot the admin password** | On the host: `docker exec -it bugstow npm run reset-password -- you@example.com`. It prints a temporary password; sign in with it and choose a new one. |
+| **A teammate forgot their password** | The server administrator opens **People & invitations**, clicks the key icon next to them, and gives them the temporary password shown. They choose a new one after signing in. |
+| **Forgot the admin password** | On the host: `docker exec -it bugstow npm run reset-password -- <username>`. It prints a temporary password; sign in with it and choose a new one. |
 | **Lost the setup token** | `docker exec bugstow npm run -s setup-token` prints it again (only while no administrator exists). |
 | **"Not encrypted" warning in the app** | The server is reached over plain HTTP from another computer. Turn on HTTPS (§4). |
 | **Browser says the certificate is not valid for this address** | The address isn't in the certificate. Set `BUGSTOW_BASE_URL` to the address teammates use (or add it to `BUGSTOW_TLS_HOSTS`) and restart; a new certificate is generated. |
@@ -267,10 +267,9 @@ Additional hardening:
 ## 10. What the server does *not* do
 
 - No telemetry or analytics. The auth library's optional telemetry is forced off.
-- No cloud dependency: it runs entirely on your host. The only internet feature,
-  GitHub import, is off unless you set `BUGSTOW_OFFLINE=false`.
+- No cloud dependency: it runs entirely on your host. GitHub import and
+  export, the only internet feature, is off unless you set `BUGSTOW_OFFLINE=false`.
 - No encryption at rest: the database, screenshots and backups are ordinary
   files. Use disk encryption on the host and backup drives if you need it.
-- No live sync: changes appear when the app reloads data. If two people edit the
-  same issue, the second save is refused with a "reload first" message instead of
-  overwriting.
+- No live updates: changes appear when the app reloads data. If two people edit the
+  same issue, the second save is refused with a message to reload first.

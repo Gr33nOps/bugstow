@@ -17,7 +17,7 @@ npm ci
 npm run dev
 ```
 
-The frontend runs at http://localhost:8443. Select browser storage to work without a server.
+The frontend runs at http://localhost:8443. Choose **Local** to work without a server.
 
 For a local team server, open another terminal:
 
@@ -58,6 +58,15 @@ npm ci
 npm run typecheck
 npm test
 ```
+
+For interface changes, run the browser tests. They cover Local and Team in light and dark themes at phone and desktop widths:
+
+```sh
+npx playwright install chromium   # once
+npm run test:e2e
+```
+
+The tests start their own servers with temporary data. `npm ci` must have been run in `server/` too.
 
 For changes to accounts, permissions or team workflows, also run the two-client acceptance test against a **fresh, disposable server**. It creates and changes test data. See [the release verification guide](docs/RELEASE_OFFLINE.md).
 

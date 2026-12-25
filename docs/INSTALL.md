@@ -1,9 +1,8 @@
 # Install BugsTow on your computer
 
-BugsTow runs on your own computer, like other open-source local web apps. You install it with
-one command and open it in your browser at **http://localhost:5757**. It has no cloud
-features and no hosted service: your issues stay on your computer. Everything works offline
-after installation; only installing, updating and GitHub import/export use the internet.
+BugsTow runs on your own computer. You install it with one command and open it in your browser at
+**http://localhost:5757**. There is no hosted service: your issues stay on your computer. Only installing,
+updating and GitHub import or export use the internet.
 
 ## Install
 
@@ -33,8 +32,7 @@ The first time, BugsTow asks: **just you, or with other people?**
 
 - **Local**: just you. Issues are saved in this browser. No account, nothing to set up.
 - **Team**: you and people you invite. Issues are saved in BugsTow's data folder on this PC
-  and backed up daily. You create a sign-in (the email is only a sign-in name; nothing is
-  emailed to it), then invite people on your Wi-Fi or through Tailscale (below).
+  and backed up daily. You pick a username and password, then invite people on your Wi-Fi or through Tailscale (below).
 
 Switch any time with the **Local | Team** switch at the bottom of the sidebar (in Team on a phone,
 use the account menu). Switching doesn't move anything; in Team, **Copy Local issues** brings all
@@ -50,6 +48,7 @@ isn't running yet) and opens it in your browser. You can also bookmark http://lo
 |---|---|
 | `bugstow` | Start (if needed) and open BugsTow |
 | `bugstow stop` | Stop BugsTow |
+| `bugstow restart` | Stop it and start it again |
 | `bugstow status` | Is it running? Where is my data? |
 | `bugstow data` | Open the data folder |
 | `bugstow start --port 5858` | Use another port (remembered) |
@@ -66,9 +65,9 @@ isn't running yet) and opens it in your browser. You can also bookmark http://lo
 BugsTow doesn't start by itself when you turn the computer on. Open it when you need it.
 
 **Bring in your GitHub issues:** click **Import from GitHub** and paste the repository link.
-There's nothing to set up first. Private repositories need a read-only key; the dialog shows
-how to make one. BugsTow only contacts GitHub at the moment you import. (To forbid it
-entirely, put `BUGSTOW_OFFLINE=true` in `bugstow.env` and run `bugstow restart`.)
+Private repositories need a read-only token; the dialog shows how to make one. BugsTow only contacts
+GitHub when you import or export. (To turn that off, put `BUGSTOW_OFFLINE=true` in `bugstow.env` and
+run `bugstow restart`.)
 
 ## Where your data is
 
@@ -154,15 +153,30 @@ No email is needed or sent. You send an invite link yourself, in any chat.
 2. Open **People & invitations** → **Create invite link** (as a member, or as an admin who can
    invite others too) → **Copy**, and send the link.
 3. They open it and see **Join <workspace>**. They pick a **username** and **password** and
-   they're in. On an installed desktop copy, they run the setup command shown in Team once:
-   `bugstow connect https://your-shared-address:5757`. After that, the normal BugsTow shortcut
-   opens this workspace every time. `bugstow disconnect` returns the shortcut to their own PC.
+   they're in. If they have BugsTow installed, their own shortcut can
+   [open your workspace every time](#open-your-teams-workspace-every-time).
 
 Each link works **once, for one person, for 7 days**. Make one link per person. Unused links are
 listed in the panel, and you can cancel one there. Someone who already has an account chooses
 **I already have an account** on the link's page and signs in; the workspace is added to it.
 
 Forgot a password? On this PC, `bugstow reset-password <username>` sets a temporary one.
+
+## Open your team's workspace every time
+
+If you joined someone else's BugsTow and have it installed yourself, you can make your own shortcut open
+their workspace. Expand **Connect to your team** at the top of BugsTow, paste the address or invite link,
+and choose **Save and open Team**. Or run this once:
+
+```sh
+bugstow connect https://their-address:5757
+```
+
+Sign in with the account you made from the invite link. Creating a workspace on your own computer doesn't
+connect it to theirs. Only the address is remembered, not the invite. Your own Local issues stay where they are.
+
+To go back, run `bugstow disconnect`, or open http://localhost:5757/?local=1 and disconnect under
+**Connect to your team**.
 
 ## Keeping some projects to yourself
 
@@ -175,6 +189,44 @@ with it. Switch between workspaces at the top left; each shows how many people a
 
 (**Switch to Local** in the account menu opens your separate Local list in this browser. It
 doesn't move Team projects.)
+
+## Working with issues
+
+**Find and change.** Search the list, or open **More filters and sorting** to narrow it by priority, severity,
+type, date and (in Team) assignee. Tick several issues, or choose **Select all … filtered**, to change
+their status, priority, project or assignee together.
+
+**Board.** Choose **Board** for Open, In Progress, Blocked and Fixed columns. Drag a card, or use the status
+menu on it.
+
+**Trash.** Deleting an issue moves it to Trash. Choose **Undo** right away, or restore it from Trash later with
+its screenshots. **Delete permanently** can't be undone. Deleting a Team project keeps its issues, without a
+project, and needs an owner or admin.
+
+**Comments and links.** In Team, an issue shows its comments and what changed. **Copy issue link** gives you a
+link to that issue. It only opens for people who are signed in and belong to the workspace.
+
+**Prompts.** **Copy with prompt** copies the issue as instructions for a coding assistant. Open **Prompt
+template** to pick a different prompt or save your own in this browser. **Fix references** stores links to the
+GitHub pull request or commit that fixed the issue.
+
+**CSV and Markdown.** In Local, go to **Settings → Data & backups**; in Team, use **Actions → Download issues**. These files have the issue text and links but no screenshots, and can't be restored. Use a backup for that.
+
+**Browser extension.** [BugsTow Capture](../extension/README.md) for Chrome and Edge starts an issue from the
+page you're on. You check the draft in BugsTow before saving it.
+
+## Export issues to GitHub
+
+Choose **Export to GitHub** (in the sidebar in Local, under **Actions** in Team). Pick all issues or one project, enter the
+repository, and paste a fine-grained token limited to that repository with **Issues: Read and write**. The
+token is used for this export and never saved.
+
+Titles, descriptions, types and statuses are sent. Screenshots are not. Fixed issues are closed on GitHub after
+they're created. Issues that already have a GitHub link are skipped, so you can run the export again.
+
+Keep the dialog open until it finishes. If GitHub refuses an issue, the export stops and tells you how far it
+got. If your connection drops, look on GitHub before you retry: the last issue may have been created even though
+BugsTow didn't hear back. With `BUGSTOW_OFFLINE=true`, export is off.
 
 ## For a whole team
 
@@ -197,36 +249,5 @@ folder stays; delete it yourself if you want your issues gone.
 - **It doesn't start**: `bugstow logs` shows why.
 - **The `bugstow` command isn't found**: open a new terminal. On Linux/macOS, make sure
   `~/.local/bin` is on your PATH.
-- **Forgot a password**: `bugstow reset-password <username>` (or the email of an older account) prints a temporary
-  password; you choose a new one when you sign in.
-
-
-## Reopen your team's workspace automatically
-
-On each teammate's computer, open their installed BugsTow and expand **Connect to your team** at the top. Paste the shared HTTPS address (or the invite link), then choose **Save and open Team**. The installed shortcut and the local browser address now open the shared workspace. Sign in there using the account from the invitation; creating another workspace on your own computer does not connect it to the team.
-
-The app remembers only the server address, not the invite token. The team host must be running and reachable through your LAN or Tailscale. Existing Local data stays on each computer. To disconnect, run `bugstow disconnect`, or open your local address with `?local=1` (for example `http://localhost:5757/?local=1`) and expand **Connect to your team** to disconnect. You can also use `bugstow connect https://your-team-address:5757` once from a terminal.
-
-## Organize, discuss, and recover issues
-
-Use the issue list to filter by status, priority, severity, type, project, dates, and (in Team) assignee. Sort in either direction. Select issue checkboxes, or **Select all filtered**, to change several statuses, priorities, projects, or Team assignees at once. Moving several issues to Trash asks for confirmation.
-
-Deleting an issue moves it to **Trash**. Use **Undo** immediately or open Trash later to restore it with its screenshots. **Delete permanently** asks for confirmation and cannot be undone; keep a backup before clearing Trash. Deleting a Team project leaves its issues in the workspace without a project and requires an owner or admin.
-
-In Team, open an issue to add comments and see its activity. **Copy link** shares the exact issue with someone who already belongs to that workspace. They must sign in; the link does not grant access by itself. A deleted issue link reports that the issue is unavailable.
-
-Choose **Board view** for Open, In Progress, Blocked, and Fixed columns. Drag a card between columns, or use its status menu with a keyboard. The list remains the default. While creating an issue, BugsTow suggests similar titles from the issues already in that mode. It never merges issues automatically.
-
-Open **Prompt template** in an issue to choose a task-specific prompt or save your own template in this browser. **Copy with prompt** remains a one-click action. **Fix references** lets you store GitHub repository, pull request, and commit URLs without changing anything on GitHub.
-
-For a human-readable copy, choose **Download CSV** or **Download Markdown** in Local's **Settings → Data & backups**, or **Download issues** in Team's top bar. These files include issue text and links but not screenshots and cannot restore a workspace; use a backup for recovery.
-
-The optional [BugsTow Capture extension](../extension/README.md) prepares an issue draft from a page you choose, including selected text and an optional screenshot. You review the draft in BugsTow before saving it.
-
-## Export issues to GitHub
-
-Choose **Export to GitHub** in Local's sidebar (on mobile, open the navigation menu) or Team's top bar. Select all issues or one project, enter the destination repository, and use a fine-grained personal access token restricted to that repository with **Issues: Read and write**. Review the count and destination before choosing **Export**.
-
-Export sends titles, descriptions, types and status to GitHub. Screenshots stay in BugsTow. Completed issues are closed after creation; issues already linked to GitHub are skipped. Each new link is saved immediately so later exports skip it. The token is used only for this operation and is never saved. Team export runs through your server and respects `BUGSTOW_OFFLINE`.
-
-Keep the dialog open until it finishes. If GitHub refuses an issue, export stops and reports partial progress. After a network interruption, check GitHub before retrying: GitHub may have created the last issue even if its response was lost. If closing an issue fails, the result includes its URL so you can close it manually.
+- **Forgot a password**: `bugstow reset-password <username>` prints a temporary password; you choose a
+  new one when you sign in. Older accounts can use their email.
